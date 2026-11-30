@@ -2,11 +2,17 @@
 @section('title', 'Editar Agendamento')
 @section('breadcrumb', 'Agendamentos > Editar')
 
+@php
+    $slug = request()->route('barbearia')?->slug;
+    $updateUrl = $slug ? route('tenant.admin.agendamentos.update', [$slug, $agendamento]) : route('admin.agendamentos.update', $agendamento);
+    $cancelUrl = $slug ? route('tenant.admin.agendamentos.index', $slug) : route('admin.agendamentos.index');
+@endphp
+
 @section('content')
 <div class="card">
     <div class="card-header"><h5>Editar Agendamento</h5></div>
     <div class="card-body">
-        <form action="{{ route('admin.agendamentos.update', $agendamento) }}" method="POST">
+        <form action="{{ $updateUrl }}" method="POST">
             @csrf @method('PUT')
             <div class="row">
                 <div class="col-md-4 mb-3">
@@ -98,7 +104,7 @@
                 </div>
             </div>
             <button type="submit" class="btn btn-primary">Atualizar</button>
-            <a href="{{ route('admin.agendamentos.index') }}" class="btn btn-secondary">Cancelar</a>
+            <a href="{{ $cancelUrl }}" class="btn btn-secondary">Cancelar</a>
         </form>
     </div>
 </div>

@@ -124,10 +124,10 @@ foreach ($agendamentos as $a) {
         <svg class="icon"><use href="#i-bell"/></svg>
         <span class="dot-notif" id="notif-count"></span>
     </button>
-    <button class="btn-primary-c" data-bs-toggle="modal" data-bs-target="#modalNovoAgendamento">
+    <a href="{{ $slug ? route('tenant.admin.agendamentos.create', $slug) : route('admin.agendamentos.create') }}" class="btn-primary-c">
         <svg class="icon icon-sm"><use href="#i-plus"/></svg>
         Novo Agendamento
-    </button>
+    </a>
 @endsection
 
 @push('styles')
@@ -653,143 +653,6 @@ foreach ($agendamentos as $a) {
 </div>
 @endpush
 
-<div class="modal fade" id="modalNovoAgendamento" tabindex="-1">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <form action="{{ $slug ? route('tenant.admin.agendamentos.store', $slug) : route('admin.agendamentos.store') }}" method="POST" id="formNovoAgendamento">
-                @csrf
-                <div class="modal-header">
-                    <h5 class="modal-title">Novo Agendamento</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    @if($errors->any())
-                        <div class="alert alert-danger py-2">
-                            <ul class="mb-0 small">
-                                @foreach($errors->all() as $error)
-                                    <li>{{ $error }}</li>
-                                @endforeach
-                            </ul>
-                        </div>
-                    @endif
-                    @if(session('success'))
-                        <div class="alert alert-success py-2">{{ session('success') }}</div>
-                    @endif
-                    @if(session('error'))
-                        <div class="alert alert-danger py-2">{{ session('error') }}</div>
-                    @endif
-                    <div class="row">
-                        <div class="col-md-6 mb-3">
-                            <label>Barbearia</label>
-                            <select name="barbearia_id" class="form-control" id="barbeariaSelect">
-                                <option value="">Selecione...</option>
-                                @foreach($barbearias as $b)
-                                <option value="{{ $b->id }}">{{ $b->nome }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <label>Data <span class="text-danger">*</span></label>
-                            <input type="date" name="data" class="form-control" id="dataAgendamento" value="{{ request('data', now()->format('Y-m-d')) }}" required>
-                        </div>
-                        @php
-                        $__tenantAg = request()->route('barbearia');
-                        $agLivewireBarbeariaId = $__tenantAg?->id;
-                        $agLivewireTenantIds = $__tenantAg?->tenantTreeIds() ?? [];
-                        @endphp
-                        <div class="col-md-12 mb-2">
-                            <label>Cliente <span class="text-muted" style="font-weight:normal">(busque por nome ou telefone)</span></label>
-                            @livewire('admin.buscar-cliente', ['barbearia_id' => $agLivewireBarbeariaId, 'tenantIds' => $agLivewireTenantIds])
-                            <small class="text-muted">Se não encontrar, preencha nome/telefone abaixo para criar novo cliente.</small>
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <label>Nome do cliente <span class="text-muted" style="font-weight:normal">(novo)</span></label>
-                            <input type="text" name="cliente_nome_manual" id="clienteNomeManual" class="form-control" placeholder="Ex: João Silva">
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <label>Telefone <span class="text-muted" style="font-weight:normal">(opcional)</span></label>
-                            <input type="tel" name="cliente_telefone_manual" id="clienteTelefoneManual" class="form-control" placeholder="(00) 00000-0000">
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <label>Barbeiro <span class="text-danger">*</span></label>
-                            <select name="barbeiro_id" class="form-control" id="barbeiroSelect" required>
-                                <option value="">Selecione...</option>
-                                @foreach($barbeiros as $b)
-                                <option value="{{ $b->id }}">{{ $b->nome }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <label>Horário <span class="text-danger">*</span></label>
-                            <select name="hora_inicio" class="form-control" id="horarioSelect" required>
-                                <option value="">Selecione barbeiro e data primeiro</option>
-                            </select>
-                            <small class="text-muted" id="horarioHelp">Mesma disponibilidade do agendamento do cliente + bloqueios.</small>
-                        </div>
-                        <div class="col-12 mb-3">
-                            <div class="border rounded p-3" style="background:var(--bg-input)">
-                                <div class="form-check form-check-inline">
-                                    <input class="form-check-input" type="checkbox" id="encaixeFlag" name="encaixe" value="1">
-                                    <label class="form-check-label fw-semibold" for="encaixeFlag" title="Cliente entrou entre um horário e outro; libera sobreposição e sinaliza só o intervalo dele.">🔀 Encaixe (cliente entrou entre horários)</label>
-                                </div>
-                                <div class="form-check form-check-inline">
-                                    <input class="form-check-input" type="checkbox" id="permitirPassado" value="1">
-                                    <label class="form-check-label fw-semibold" for="permitirPassado" title="Para lançar no fim do dia um horário vago que já passou (só mostra se não tinha ninguém).">⏪ Permitir horários já passados (lançamento no fim do dia)</label>
-                                </div>
-                                <div class="mt-2" id="horaFimEncaixeWrap" style="display:none">
-                                    <label class="form-label small mb-1">Fim do encaixe <span class="text-muted" style="font-weight:normal">(opcional — sinaliza só o intervalo do encaixe)</span></label>
-                                    <input type="time" name="hora_fim_manual" id="horaFimEncaixe" class="form-control" style="max-width:180px" placeholder="Ex: 16:20">
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <label>Serviços <span class="text-danger">*</span></label>
-                            <div class="border rounded p-2" style="max-height:150px;overflow-y:auto" id="servicosList">
-                                @foreach($servicos as $s)
-                                <div class="form-check">
-                                    <input class="form-check-input servico-check" type="checkbox" name="servico_ids[]" value="{{ $s->id }}" id="servico{{ $s->id }}">
-                                    <label class="form-check-label small" for="servico{{ $s->id }}">{{ $s->nome }} - R$ {{ number_format($s->preco, 2, ',', '.') }} <small class="text-muted">({{ $s->duracao_minutos }}min)</small></label>
-                                </div>
-                                @endforeach
-                            </div>
-                        </div>
-                        <div class="col-12 mb-2" id="clientePlanoBox" style="display:none"></div>
-                        <div class="col-md-6 mb-3">
-                            <label>Forma de Pagamento</label>
-                            <select name="forma_pagamento" id="formaPagamentoSelect" class="form-control">
-                                <option value="">Selecione...</option>
-                                <option value="Dinheiro">Dinheiro</option>
-                                <option value="Cartão de Crédito">Cartão de Crédito</option>
-                                <option value="Cartão de Débito">Cartão de Débito</option>
-                                <option value="Pix">Pix</option>
-                                <option value="Boleto">Boleto</option>
-                                <option value="Plano">Plano</option>
-                            </select>
-                            <small class="text-muted" id="formaHelp">Se plano dentro da cota, não gera cobrança extra.</small>
-                        </div>
-                        <div class="col-md-6 mb-3">
-                            <div class="form-check mt-4">
-                                <input class="form-check-input" type="checkbox" name="usar_plano" value="1" id="usarPlano">
-                                <label class="form-check-label" for="usarPlano">Usar cota do plano</label>
-                            </div>
-                            <input type="hidden" name="cliente_plano_id" id="clientePlanoIdInput">
-                            <small class="text-muted" id="usarPlanoHelp" style="display:block">Selecione cliente para ver plano.</small>
-                        </div>
-                        <div class="col-12 mb-2" id="planoCotasPreview" style="display:none"></div>
-                        <div class="col-md-12 mb-3">
-                            <label>Observações</label>
-                            <textarea name="observacoes" class="form-control" rows="2"></textarea>
-                        </div>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary">Salvar</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
 
 @endsection
 
@@ -1033,78 +896,6 @@ themeToggle?.addEventListener('click', function() {
     this.innerHTML = isDark ? '<svg class="icon"><use href="#i-moon"/></svg>' : '<svg class="icon"><use href="#i-sun"/></svg>';
 });
 
-const horariosUrl = '{{ $slug ? route("tenant.admin.agendamentos.horarios", $slug) : route("admin.agendamentos.horarios") }}';
-function getServicosSelecionados() {
-    const vals = [];
-    document.querySelectorAll('.servico-check:checked').forEach(el => vals.push(el.value));
-    return vals;
-}
-function carregarHorarios() {
-    const barbeiroId = document.getElementById('barbeiroSelect')?.value;
-    const data = document.getElementById('dataAgendamento')?.value;
-    const select = document.getElementById('horarioSelect');
-    if (!barbeiroId || !data) {
-        if (select) select.innerHTML = '<option value="">Selecione barbeiro e data primeiro</option>';
-        return;
-    }
-    if (select) select.innerHTML = '<option value="">Carregando...</option>';
-    const servicos = getServicosSelecionados();
-    const encaixe = document.getElementById('encaixeFlag')?.checked || false;
-    const permitirPassado = document.getElementById('permitirPassado')?.checked || false;
-    const qs = new URLSearchParams();
-    qs.set('barbeiro_id', barbeiroId);
-    qs.set('data', data);
-    servicos.forEach(id => qs.append('servico_ids[]', id));
-    if (encaixe) qs.set('encaixe', 1);
-    if (permitirPassado) qs.set('permitir_passado', 1);
-    fetch(horariosUrl + '?' + qs.toString(), { headers: { 'Accept': 'application/json' } })
-        .then(r => r.json())
-        .then(res => {
-            if (!Array.isArray(res)) res = [];
-            if (res.length === 0) {
-                select.innerHTML = '<option value="">Nenhum horário disponível</option>';
-                document.getElementById('horarioHelp').textContent = 'Nenhum horário para este barbeiro no dia selecionado.';
-                document.getElementById('horarioHelp').style.color = 'var(--danger)';
-            } else {
-                select.innerHTML = '<option value="">Selecione...</option>';
-                res.forEach(function(h) {
-                    const opt = document.createElement('option');
-                    opt.value = h; opt.textContent = h;
-                    select.appendChild(opt);
-                });
-                document.getElementById('horarioHelp').style.color = 'var(--text-muted)';
-            }
-        })
-        .catch(() => { select.innerHTML = '<option value="">Erro ao carregar horários</option>'; });
-}
-document.getElementById('barbeiroSelect')?.addEventListener('change', carregarHorarios);
-document.getElementById('dataAgendamento')?.addEventListener('change', carregarHorarios);
-document.querySelectorAll('.servico-check').forEach(el => el.addEventListener('change', carregarHorarios));
-document.getElementById('encaixeFlag')?.addEventListener('change', function() {
-    document.getElementById('horaFimEncaixeWrap').style.display = this.checked ? 'block' : 'none';
-    carregarHorarios();
-});
-document.getElementById('permitirPassado')?.addEventListener('change', carregarHorarios);
-document.getElementById('modalNovoAgendamento')?.addEventListener('shown.bs.modal', carregarHorarios);
-document.getElementById('formNovoAgendamento')?.addEventListener('submit', function(e) {
-    const clienteId = document.querySelector('input[name="cliente_id"]')?.value?.trim();
-    const nomeManual = document.getElementById('clienteNomeManual')?.value?.trim();
-    if (!clienteId && !nomeManual) {
-        e.preventDefault();
-        Swal.fire({title:'Informe o cliente', text:'Selecione um existente ou digite o nome.', icon:'warning'});
-        return false;
-    }
-    if (getServicosSelecionados().length===0) {
-        e.preventDefault();
-        Swal.fire({title:'Selecione o serviço', text:'Escolha ao menos um serviço.', icon:'warning'});
-        return false;
-    }
-    if (!document.getElementById('horarioSelect')?.value) {
-        e.preventDefault();
-        Swal.fire({title:'Selecione o horário', text:'Escolha um horário disponível.', icon:'warning'});
-        return false;
-    }
-});
 window.agPlanosMap = {!! json_encode($agPlanosMap ?? []) !!};
 const clientePlanoInfoUrlTemplate = '{{ $slug ? route("tenant.admin.clientes-planos.cliente-plano-info", [$slug, "__ID__"]) : route("admin.clientes-planos.cliente-plano-info", "__ID__") }}';
 async function fetchClientePlano(clienteId){
@@ -1117,10 +908,6 @@ async function fetchClientePlano(clienteId){
         return (j.planos && j.planos[0]) ? j.planos[0] : null;
     }catch(e){ return null; }
 }
-@if($errors->any())
-document.addEventListener('DOMContentLoaded', function(){
-    try { new bootstrap.Modal(document.getElementById('modalNovoAgendamento')).show(); } catch(e){}
-});
-@endif
+
 </script>
 @endpush

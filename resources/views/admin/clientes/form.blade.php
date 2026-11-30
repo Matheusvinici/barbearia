@@ -97,10 +97,10 @@ $formAction = ($edit ?? false)
                             </div>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Data de Nascimento</label>
+                            <label class="form-label">Data de Nascimento <span class="mut">(opcional)</span></label>
                             <div class="input-group">
                                 <span class="addon"><svg class="icon icon-sm"><use href="#i-cake"/></svg></span>
-                                <input type="date" name="data_nascimento" class="form-input" value="{{ old('data_nascimento', ($edit ?? false) ? $cliente->data_nascimento : '') }}">
+                                <input type="date" name="data_nascimento" class="form-input" value="{{ old('data_nascimento', ($edit ?? false) && $cliente->data_nascimento ? \Carbon\Carbon::parse($cliente->data_nascimento)->format('Y-m-d') : '') }}">
                             </div>
                         </div>
                         <div class="form-group">

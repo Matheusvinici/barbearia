@@ -36,6 +36,7 @@ class ClienteController extends Controller
             'nome' => 'required|string|max:255',
             'telefone' => ['required', 'string', 'max:20', $telefoneRule],
             'email' => 'nullable|email|max:255',
+            'data_nascimento' => 'nullable|date',
             'observacoes' => 'nullable|string',
         ]);
 
@@ -101,6 +102,7 @@ class ClienteController extends Controller
             'nome' => 'required|string|max:255',
             'telefone' => ['required', 'string', 'max:20', $telefoneRule],
             'email' => 'nullable|email|max:255',
+            'data_nascimento' => 'nullable|date',
             'observacoes' => 'nullable|string',
         ]);
 

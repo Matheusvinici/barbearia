@@ -15,8 +15,13 @@ class Cliente extends Model
         'nome',
         'telefone',
         'email',
+        'data_nascimento',
         'whatsapp_id',
         'observacoes',
+    ];
+
+    protected $casts = [
+        'data_nascimento' => 'date',
     ];
 
     public function agendamentos()

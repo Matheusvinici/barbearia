@@ -182,6 +182,33 @@ class AgendamentoController extends Controller
         ));
     }
 
+    public function create()
+    {
+        $barbeirosQuery = Barbeiro::where('ativo', true);
+        $barbeariasQuery = Barbearia::orderBy('nome');
+        $servicosQuery = Servico::where('ativo', true);
+
+        if ($this->isTenantContext()) {
+            $treeIds = $this->tenantIds();
+            $barbeirosQuery->whereIn('barbearia_id', $treeIds);
+            $barbeariasQuery->whereIn('id', $treeIds);
+        } elseif (!Auth::guard('web')->user()?->isSuperAdmin()) {
+            $ownedIds = Auth::guard('web')->user()?->ownedBarbearias()->get()
+                ->flatMap(fn($b) => $b->tenantTreeIds())
+                ->unique()->values()->toArray() ?? [];
+            if (!empty($ownedIds)) {
+                $barbeirosQuery->whereIn('barbearia_id', $ownedIds);
+                $barbeariasQuery->whereIn('id', $ownedIds);
+            }
+        }
+
+        $barbeiros = $barbeirosQuery->orderBy('nome')->get();
+        $barbearias = $barbeariasQuery->get();
+        $servicos = $servicosQuery->orderBy('nome')->get();
+
+        return view('admin.agendamentos.create', compact('barbeiros', 'barbearias', 'servicos'));
+    }
+
     public function store(Request $request)
     {
         $data = $request->validate([
@@ -190,6 +217,7 @@ class AgendamentoController extends Controller
             'cliente_id' => 'nullable|exists:clientes,id',
             'cliente_nome_manual' => 'nullable|string|max:255',
             'cliente_telefone_manual' => 'nullable|string|max:20',
+            'cliente_data_nascimento' => 'nullable|date',
             'nome_cliente' => 'nullable|string|max:255',
             'telefone_cliente' => 'nullable|string|max:20',
             'servico_ids' => 'required|array',
@@ -206,31 +234,54 @@ class AgendamentoController extends Controller
 
         // Resolver cliente: aceita cliente_id existente OU nome/telefone manual (telefone opcional)
         $clienteId = $data['cliente_id'] ?? null;
+        // Unidade resolvida primeiro para reaproveitar/criar cliente na unidade certa
+        $barbeariaResolvida = $data['barbearia_id'] ?? $this->tenantId();
         if (!$clienteId) {
             $nomeManual = trim($data['cliente_nome_manual'] ?? $data['nome_cliente'] ?? $request->input('cliente_nome_manual') ?? $request->input('nome_cliente') ?? '');
             $telManualRaw = $data['cliente_telefone_manual'] ?? $data['telefone_cliente'] ?? $request->input('cliente_telefone_manual') ?? $request->input('telefone_cliente') ?? '';
             $telManual = preg_replace('/\D/', '', (string) $telManualRaw);
+            $dataNasc = $data['cliente_data_nascimento'] ?? null;
 
             if ($nomeManual === '') {
                 return back()->withErrors(['cliente_id' => 'Informe o cliente: selecione um existente ou digite o nome.'])->withInput();
             }
 
             // Se telefone foi informado, tenta reaproveitar cliente existente pelo telefone
+            // 1) mesma unidade, 2) qualquer unidade (legado com barbearia_id null)
             if ($telManual !== '' && strlen($telManual) >= 10) {
-                $clienteExistente = Cliente::where('telefone', $telManual)->first();
+                $clienteExistente = null;
+                if ($barbeariaResolvida) {
+                    $clienteExistente = Cliente::where('telefone', $telManual)
+                        ->where('barbearia_id', $barbeariaResolvida)
+                        ->first();
+                }
+                if (!$clienteExistente) {
+                    $clienteExistente = Cliente::where('telefone', $telManual)->first();
+                }
                 if ($clienteExistente) {
                     $clienteId = $clienteExistente->id;
-                    // Opcional: atualiza nome se diferente
-                    if (strtolower(trim($clienteExistente->nome)) !== strtolower($nomeManual)) {
-                        // Mantém nome existente para não sobrescrever sem consentimento; apenas loga
+                    // Preenche data de nascimento se o cadastro antigo não tinha e foi informada agora
+                    if ($dataNasc && empty($clienteExistente->data_nascimento)) {
+                        try { $clienteExistente->update(['data_nascimento' => $dataNasc]); } catch (\Throwable $e) {}
                     }
                 } else {
-                    $cliente = Cliente::create([
-                        'nome' => $nomeManual,
-                        'telefone' => $telManual,
-                        'barbearia_id' => $data['barbearia_id'] ?? $this->tenantId(),
-                    ]);
-                    $clienteId = $cliente->id;
+                    try {
+                        $cliente = Cliente::create([
+                            'nome' => $nomeManual,
+                            'telefone' => $telManual,
+                            'data_nascimento' => $dataNasc,
+                            'barbearia_id' => $barbeariaResolvida,
+                        ]);
+                        $clienteId = $cliente->id;
+                    } catch (\Illuminate\Database\QueryException $e) {
+                        // Corrida ou resíduo de unique: reaproveita o existente
+                        $clienteExistente = Cliente::where('telefone', $telManual)->first();
+                        if ($clienteExistente) {
+                            $clienteId = $clienteExistente->id;
+                        } else {
+                            throw $e;
+                        }
+                    }
                 }
             } else {
                 // Telefone opcional/ausente: gera telefone único fictício para satisfazer constraint unique
@@ -249,10 +300,20 @@ class AgendamentoController extends Controller
                 $cliente = Cliente::create([
                     'nome' => $nomeManual,
                     'telefone' => $telDummy,
-                    'barbearia_id' => $data['barbearia_id'] ?? $this->tenantId(),
+                    'data_nascimento' => $data['cliente_data_nascimento'] ?? null,
+                    'barbearia_id' => $barbeariaResolvida,
                 ]);
                 $clienteId = $cliente->id;
             }
+        }
+        // Cliente já selecionado do banco: se veio data para atualizar e o cadastro estava sem, preenche
+        if ($clienteId && !empty($data['cliente_data_nascimento'])) {
+            try {
+                $cExist = Cliente::find($clienteId);
+                if ($cExist && empty($cExist->data_nascimento)) {
+                    $cExist->update(['data_nascimento' => $data['cliente_data_nascimento']]);
+                }
+            } catch (\Throwable $e) {}
         }
 
         if ($this->isTenantContext() && empty($data['barbearia_id'])) {

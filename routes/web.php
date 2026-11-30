@@ -25,6 +25,7 @@ use App\Http\Controllers\Admin\SecretariaController;
 use App\Http\Controllers\Admin\ProdutoController;
 use App\Http\Controllers\Admin\VendaController;
 use App\Http\Controllers\Admin\MonitoramentoController;
+use App\Http\Controllers\Admin\LembreteController;
 use App\Http\Controllers\Barbeiro\AuthController as BarberAuthController;
 use App\Http\Controllers\Barbeiro\DashboardController as BarberDashboardController;
 use App\Http\Controllers\Barbeiro\AgendamentoController as BarberAgendamentoController;
@@ -111,7 +112,7 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
 
         Route::get('/agendamentos', [AgendamentoController::class, 'index'])->name('agendamentos.index');
         Route::post('/agendamentos', [AgendamentoController::class, 'store'])->name('agendamentos.store');
-        Route::get('/agendamentos/create', fn () => redirect()->route('admin.agendamentos.index'))->name('agendamentos.create');
+        Route::get('/agendamentos/create', [AgendamentoController::class, 'create'])->name('agendamentos.create');
         Route::get('/agendamentos/{agendamento}', [AgendamentoController::class, 'show'])->name('agendamentos.show');
         Route::get('/agendamentos/{agendamento}/edit', [AgendamentoController::class, 'edit'])->name('agendamentos.edit');
         Route::put('/agendamentos/{agendamento}', [AgendamentoController::class, 'update'])->name('agendamentos.update');
@@ -207,6 +208,8 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
             'destroy' => 'secretarias.destroy',
         ]);
         Route::patch('/secretarias/{secretaria}/toggle-ativo', [SecretariaController::class, 'toggleAtivo'])->name('secretarias.toggle-ativo');
+
+        Route::get('/lembretes', [LembreteController::class, 'index'])->name('lembretes.index');
     });
 
     Route::get('/notificacoes', [NotificationController::class, 'index'])->name('notificacoes.index');
@@ -307,7 +310,7 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
 
         Route::get('/agendamentos', [AgendamentoController::class, 'index'])->name('agendamentos.index');
         Route::post('/agendamentos', [AgendamentoController::class, 'store'])->name('agendamentos.store');
-        Route::get('/agendamentos/create', fn () => redirect()->route('tenant.admin.agendamentos.index', request()->route('barbearia')->slug))->name('agendamentos.create');
+        Route::get('/agendamentos/create', [AgendamentoController::class, 'create'])->name('agendamentos.create');
         Route::get('/agendamentos/{agendamento}', [AgendamentoController::class, 'show'])->name('agendamentos.show');
         Route::get('/agendamentos/{agendamento}/edit', [AgendamentoController::class, 'edit'])->name('agendamentos.edit');
         Route::put('/agendamentos/{agendamento}', [AgendamentoController::class, 'update'])->name('agendamentos.update');
@@ -396,6 +399,8 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
             'destroy' => 'secretarias.destroy',
         ]);
         Route::patch('/secretarias/{secretaria}/toggle-ativo', [SecretariaController::class, 'toggleAtivo'])->name('secretarias.toggle-ativo');
+
+        Route::get('/lembretes', [LembreteController::class, 'index'])->name('lembretes.index');
 
         // Notifications
         Route::get('/notificacoes', [NotificationController::class, 'index'])->name('notificacoes.index');
