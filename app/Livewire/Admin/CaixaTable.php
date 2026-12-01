@@ -18,6 +18,7 @@ class CaixaTable extends Component
     public $barbeiroFilter;
     public $dataInicio;
     public $dataFim;
+    public $mesFiltro;
     public $barbeiros = [];
 
     public $editId;
@@ -58,8 +59,16 @@ class CaixaTable extends Component
     {
         $this->tenantSlug = $tenantSlug;
         $this->abrirData = now()->format('Y-m-d');
-        $this->dataInicio = request('data_inicio', now()->format('Y-m-d'));
-        $this->dataFim = request('data_fim', now()->format('Y-m-d'));
+        // Padrão: mês atual (não só o dia)
+        $mesRef = request('mes', now()->format('Y-m'));
+        try {
+            $ref = Carbon::createFromFormat('Y-m', $mesRef)->startOfDay();
+        } catch (\Throwable $e) {
+            $ref = now()->startOfDay();
+        }
+        $this->mesFiltro = $ref->format('Y-m');
+        $this->dataInicio = request('data_inicio', $ref->copy()->startOfMonth()->format('Y-m-d'));
+        $this->dataFim = request('data_fim', $ref->copy()->endOfMonth()->format('Y-m-d'));
         $this->barbeariaFilter = request('barbearia_id');
         $this->barbeiroFilter = request('barbeiro_id');
         if ($tenantSlug) {
@@ -80,6 +89,55 @@ class CaixaTable extends Component
     {
         $this->barbeiroFilter = null;
         $this->carregarBarbeiros();
+    }
+
+    public function irParaMes($mes)
+    {
+        try {
+            $ref = Carbon::createFromFormat('Y-m', $mes)->startOfDay();
+        } catch (\Throwable $e) {
+            return;
+        }
+        $this->mesFiltro = $ref->format('Y-m');
+        $this->dataInicio = $ref->copy()->startOfMonth()->format('Y-m-d');
+        $this->dataFim = $ref->copy()->endOfMonth()->format('Y-m-d');
+    }
+
+    public function updatedMesFiltro($value)
+    {
+        $this->irParaMes($value);
+    }
+
+    public function mesAnterior()
+    {
+        try {
+            $ref = Carbon::createFromFormat('Y-m', $this->mesFiltro ?: now()->format('Y-m'));
+            $this->irParaMes($ref->subMonth()->format('Y-m'));
+        } catch (\Throwable $e) {}
+    }
+
+    public function proximoMes()
+    {
+        try {
+            $ref = Carbon::createFromFormat('Y-m', $this->mesFiltro ?: now()->format('Y-m'));
+            $this->irParaMes($ref->addMonth()->format('Y-m'));
+        } catch (\Throwable $e) {}
+    }
+
+    public function mesAtual()
+    {
+        $this->irParaMes(now()->format('Y-m'));
+    }
+
+    public function getMesLabelProperty()
+    {
+        $mesesPt = [1=>'janeiro',2=>'fevereiro',3=>'março',4=>'abril',5=>'maio',6=>'junho',7=>'julho',8=>'agosto',9=>'setembro',10=>'outubro',11=>'novembro',12=>'dezembro'];
+        try {
+            $ref = Carbon::createFromFormat('Y-m', $this->mesFiltro ?: now()->format('Y-m'));
+        } catch (\Throwable $e) {
+            $ref = now();
+        }
+        return ($mesesPt[(int) $ref->month] ?? '') . ' de ' . $ref->year;
     }
 
     public function carregarBarbeiros()

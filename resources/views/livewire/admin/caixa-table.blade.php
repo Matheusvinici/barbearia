@@ -88,6 +88,15 @@
         </div>
 
         <div class="panel-body" style="padding:16px 24px 0;">
+            <div class="mes-nav" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;border-radius:14px;background:var(--bg-input);border:1px solid var(--border);">
+                <button type="button" wire:click="mesAnterior" class="btn-ghost-c" style="height:34px;font-size:12.5px;">← Mês anterior</button>
+                <button type="button" wire:click="mesAtual" class="btn-ghost-c" style="height:34px;font-size:12.5px;">Mês atual</button>
+                <div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:15px;letter-spacing:-0.01em;">
+                    <span>📅</span><span style="text-transform:capitalize;">{{ $this->mesLabel }}</span>
+                </div>
+                <input type="month" wire:model.live="mesFiltro" class="form-input" style="width:auto;height:34px;padding:0 8px;font-size:13px;" title="Ir para o mês">
+                <button type="button" wire:click="proximoMes" class="btn-ghost-c" style="height:34px;font-size:12.5px;">Próximo mês →</button>
+            </div>
             <div class="filter-bar" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;">
                 <div>
                     <label style="font-size:11px;font-weight:700;color:var(--text-faint);text-transform:uppercase;letter-spacing:0.08em;display:block;margin-bottom:4px;">Unidade</label>
@@ -106,6 +115,7 @@
                     <label style="font-size:11px;font-weight:700;color:var(--text-faint);text-transform:uppercase;letter-spacing:0.08em;display:block;margin-bottom:4px;">Data Fim</label>
                     <input type="date" wire:model.live="dataFim" class="form-input" style="width:auto;min-width:150px;height:34px;padding:0 8px;font-size:13px;">
                 </div>
+                <div style="font-size:12px;color:var(--text-muted);padding-bottom:6px;">Exibindo: <strong style="text-transform:capitalize;">{{ $this->mesLabel }}</strong></div>
                 @if($barbeariaFilter)
                 <div>
                     <label style="font-size:11px;font-weight:700;color:var(--text-faint);text-transform:uppercase;letter-spacing:0.08em;display:block;margin-bottom:4px;">Barbeiro</label>
@@ -120,8 +130,8 @@
             </div>
         </div>
 
-        <div class="panel-body" style="padding:0;">
-            <table class="data-table">
+        <div class="panel-body table-scroll" style="padding:0;overflow-x:auto;-webkit-overflow-scrolling:touch;">
+            <table class="data-table" style="min-width:860px;">
                 <thead>
                     <tr>
                         <th>Data</th>

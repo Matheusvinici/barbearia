@@ -48,7 +48,7 @@
 
 @section('subtitle')
 <span class="live-dot"></span>
-<span>Gestão de caixa diário</span>
+<span>Gestão de caixa do mês</span>
 @endsection
 
 @section('topbar-actions')
