@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Barbearia;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -46,14 +47,16 @@ class UserController extends Controller
         return redirect()->route('admin.users.index')->with('success', 'Usuário cadastrado com sucesso!');
     }
 
-    public function show(User $user)
+    public function show(?Barbearia $barbearia = null, ?User $user = null)
     {
+        abort_if(!$user, 404);
         $user->load('roles');
         return view('admin.users.show', compact('user'));
     }
 
-    public function edit(User $user)
+    public function edit(?Barbearia $barbearia = null, ?User $user = null)
     {
+        abort_if(!$user, 404);
         $user->load('roles');
         $roles = Role::where('guard_name', 'web')->orderBy('name')->get();
         return view('admin.users.form', [
@@ -63,8 +66,9 @@ class UserController extends Controller
         ]);
     }
 
-    public function update(Request $request, User $user)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?User $user = null)
     {
+        abort_if(!$user, 404);
         $data = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email,' . $user->id,
@@ -85,8 +89,9 @@ class UserController extends Controller
         return redirect()->route('admin.users.index')->with('success', 'Usuário atualizado com sucesso!');
     }
 
-    public function destroy(User $user)
+    public function destroy(?Barbearia $barbearia = null, ?User $user = null)
     {
+        abort_if(!$user, 404);
         if ($user->id === auth()->id()) {
             return response()->json(['success' => false, 'message' => 'Você não pode excluir seu próprio usuário'], 422);
         }

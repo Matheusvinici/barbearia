@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\TenantScoped;
+use App\Models\Barbearia;
 use App\Models\Caixa;
 use App\Models\CaixaMovimentacao;
 use App\Models\Cliente;
@@ -84,15 +85,17 @@ class ClientePlanoController extends Controller
         return redirect()->to($route)->with('success', 'Cliente vinculado ao plano com sucesso!');
     }
 
-    public function edit(ClientePlano $clientesPlano)
+    public function edit(?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
     {
+        abort_if(!$clientesPlano, 404);
         $vinculo = $clientesPlano->load(['cliente', 'plano.quotas.servico', 'usos']);
         $planos = Plano::where('ativo', true)->get();
         return view('admin.clientes-planos.edit', compact('vinculo', 'planos'));
     }
 
-    public function update(Request $request, ClientePlano $clientesPlano)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
     {
+        abort_if(!$clientesPlano, 404);
         $wasPago = (bool) $clientesPlano->pago;
 
         $data = $request->validate([
@@ -138,8 +141,9 @@ class ClientePlanoController extends Controller
         return redirect()->to($route)->with('success', 'Vínculo atualizado com sucesso!');
     }
 
-    public function destroy(ClientePlano $clientesPlano)
+    public function destroy(?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
     {
+        abort_if(!$clientesPlano, 404);
         $clientesPlano->delete();
         return response()->json(['success' => true, 'message' => 'Vínculo excluído com sucesso']);
     }
@@ -196,8 +200,9 @@ class ClientePlanoController extends Controller
         return view('admin.clientes-planos.dashboard', compact('dados'));
     }
 
-    public function clientePlanoInfo(Request $request, Cliente $cliente)
+    public function clientePlanoInfo(Request $request, ?Barbearia $barbearia = null, ?Cliente $cliente = null)
     {
+        abort_if(!$cliente, 404);
         $cliente->load(['planos.plano.quotas.servico', 'planos.usos']);
         $ativos = $cliente->planos->where('ativo', true)->map(function ($cp) {
             $validade = $cp->vencimento ?? $cp->data_fim;

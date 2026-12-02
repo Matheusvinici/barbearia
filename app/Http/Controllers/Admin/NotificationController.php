@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Barbearia;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -49,8 +50,9 @@ class NotificationController extends Controller
         return redirect()->back();
     }
 
-    public function marcarLida($id)
+    public function marcarLida(?Barbearia $barbearia = null, $id = null)
     {
+        abort_if(!$id, 404);
         $user = Auth::guard('web')->user() ?? Auth::guard('barbeiro')->user();
         $notification = $user->notifications()->findOrFail($id);
         $notification->markAsRead();

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Barbearia;
 use App\Models\Plano;
 use App\Models\Servico;
 use Illuminate\Http\Request;
@@ -52,21 +53,24 @@ class PlanoController extends Controller
         return redirect()->route('admin.planos.index')->with('success', 'Plano cadastrado com sucesso!');
     }
 
-    public function show(Plano $plano)
+    public function show(?Barbearia $barbearia = null, ?Plano $plano = null)
     {
+        abort_if(!$plano, 404);
         $plano->load('quotas.servico', 'clientes.cliente');
         return view('admin.planos.show', compact('plano'));
     }
 
-    public function edit(Plano $plano)
+    public function edit(?Barbearia $barbearia = null, ?Plano $plano = null)
     {
+        abort_if(!$plano, 404);
         $plano->load('quotas');
         $servicos = Servico::where('ativo', true)->get();
         return view('admin.planos.form', ['edit' => true, 'plano' => $plano, 'servicos' => $servicos]);
     }
 
-    public function update(Request $request, Plano $plano)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?Plano $plano = null)
     {
+        abort_if(!$plano, 404);
         $data = $request->validate([
             'nome' => 'required|string|max:255',
             'descricao' => 'nullable|string',
@@ -97,8 +101,9 @@ class PlanoController extends Controller
         return redirect()->route('admin.planos.index')->with('success', 'Plano atualizado com sucesso!');
     }
 
-    public function destroy(Plano $plano)
+    public function destroy(?Barbearia $barbearia = null, ?Plano $plano = null)
     {
+        abort_if(!$plano, 404);
         $plano->delete();
         return response()->json(['success' => true, 'message' => 'Plano excluído com sucesso']);
     }

@@ -87,13 +87,18 @@ class ServicoController extends Controller
         return redirect()->to($route)->with('success', 'Serviço cadastrado com sucesso!');
     }
 
-    public function show(Servico $servico)
+    // NOTA: rotas tenant (/{slug}/admin/...) passam o param {barbearia} antes.
+    // O Laravel injeta params por posição, então ele precisa estar declarado
+    // (opcional p/ manter compatibilidade com a rota legada /admin/...).
+    public function show(?Barbearia $barbearia = null, ?Servico $servico = null)
     {
+        abort_if(!$servico, 404);
         return view('admin.servicos.show', compact('servico'));
     }
 
-    public function edit(Servico $servico)
+    public function edit(?Barbearia $barbearia = null, ?Servico $servico = null)
     {
+        abort_if(!$servico, 404);
         $servico->load('barbeiros');
         $data = ['edit' => true, 'servico' => $servico];
 
@@ -117,8 +122,9 @@ class ServicoController extends Controller
         return view('admin.servicos.form', $data);
     }
 
-    public function update(Request $request, Servico $servico)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?Servico $servico = null)
     {
+        abort_if(!$servico, 404);
         $data = $request->validate([
             'nome' => 'required|string|max:255',
             'descricao' => 'nullable|string',
@@ -154,8 +160,9 @@ class ServicoController extends Controller
         return redirect()->to($route)->with('success', 'Serviço atualizado com sucesso!');
     }
 
-    public function destroy(Servico $servico)
+    public function destroy(?Barbearia $barbearia = null, ?Servico $servico = null)
     {
+        abort_if(!$servico, 404);
         if ($servico->foto) {
             \Storage::disk('public')->delete($servico->foto);
         }
@@ -163,8 +170,9 @@ class ServicoController extends Controller
         return response()->json(['success' => true, 'message' => 'Serviço excluído com sucesso']);
     }
 
-    public function replicar(Request $request, Servico $servico)
+    public function replicar(Request $request, ?Barbearia $barbearia = null, ?Servico $servico = null)
     {
+        abort_if(!$servico, 404);
         $tenant = $this->getTenant();
         if (!$tenant || !$tenant->isMatriz()) {
             return redirect()->back()->with('error', 'Apenas a matriz pode replicar serviços.');

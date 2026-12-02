@@ -2,10 +2,21 @@
 
 @section('title', $edit ? 'Editar Serviço' : 'Novo Serviço')
 
+@php
+    if (!function_exists('servicoRoute')) {
+        function servicoRoute($name, $params = []) {
+            $slug = request()->route('barbearia')?->slug;
+            if (!$slug) return route('admin.' . $name, $params);
+            $params = is_array($params) ? $params : [$params];
+            return route('tenant.admin.' . $name, array_merge([$slug], $params));
+        }
+    }
+@endphp
+
 @section('breadcrumb')
 <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.02 2.84L4.04 6.74c-.68.54-1.17 1.71-1.17 2.58v7.04c0 1.83 1.49 3.34 3.32 3.34h11.62c1.83 0 3.32-1.49 3.32-3.33V9.4c0-.93-.53-2.07-1.23-2.6l-5.71-4.04c-1.01-.72-2.55-.69-3.54.06z"/><path d="M12 17.5v-3"/></svg>
 <span class="sep">/</span>
-<a href="{{ route('admin.servicos.index') }}" style="color:inherit;text-decoration:none;">Serviços</a>
+<a href="{{ servicoRoute('servicos.index') }}" style="color:inherit;text-decoration:none;">Serviços</a>
 <span class="sep">/</span>
 <span class="current">{{ $edit ? 'Editar Serviço' : 'Novo Serviço' }}</span>
 @endsection
@@ -21,7 +32,7 @@
 <button class="mobile-menu-btn" id="mobileMenuBtn"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h18M3 12h18M3 17h18"/></svg></button>
 <button class="icon-btn" id="themeToggle" title="Alternar tema"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke-linecap="round"/></svg></button>
 <button class="icon-btn"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 6.44v6.72M9 16.5h6"/><path d="M8.5 2.5H15.5c.55 0 1 .45 1 1v.74c0 .3.13.59.36.78.83.69 1.27 1.91 1.27 3.45v5.95c0 1.84-1.27 3.43-3.07 3.83-.97.22-1.96.36-2.95.41-.51.03-1.02.04-1.53.04s-1.02-.01-1.53-.04c-.99-.05-1.98-.19-2.95-.41-1.8-.4-3.07-1.99-3.07-3.83V8.47c0-1.54.44-2.76 1.27-3.45.23-.19.36-.48.36-.78V3.5c0-.55.45-1 1-1z" stroke-linejoin="round"/></svg><span class="dot-notif"></span></button>
-<a href="{{ route('admin.servicos.index') }}" class="btn-ghost-c"><svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Voltar</a>
+<a href="{{ servicoRoute('servicos.index') }}" class="btn-ghost-c"><svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>Voltar</a>
 @endsection
 
 @push('styles')
@@ -106,7 +117,7 @@
 @endpush
 
 @section('content')
-<form action="{{ $edit ? route('admin.servicos.update', $servico) : route('admin.servicos.store') }}" method="POST" enctype="multipart/form-data">
+<form action="{{ $edit ? servicoRoute('servicos.update', $servico) : servicoRoute('servicos.store') }}" method="POST" enctype="multipart/form-data">
     @csrf
     @if($edit) @method('PUT') @endif
 
@@ -257,7 +268,7 @@
                     <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                     {{ $edit ? 'Atualizar' : 'Salvar' }}
                 </button>
-                <a href="{{ route('admin.servicos.index') }}" class="btn-ghost-c" style="width:100%;justify-content:center;height:48px;">
+                <a href="{{ servicoRoute('servicos.index') }}" class="btn-ghost-c" style="width:100%;justify-content:center;height:48px;">
                     <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
                     Cancelar
                 </a>

@@ -44,8 +44,9 @@ class AgendamentoController extends Controller
         return view('barbeiro.agendamentos.index', compact('agendamentos'));
     }
 
-    public function confirmar(Request $request, Agendamento $agendamento)
+    public function confirmar(Request $request, ?Barbearia $barbearia = null, ?Agendamento $agendamento = null)
     {
+        abort_if(!$agendamento, 404);
         $barbeiro = Auth::guard('barbeiro')->user();
 
         if (!$barbeiro->hasRole('proprietario') && $agendamento->barbeiro_id !== $barbeiro->id) {
@@ -61,8 +62,9 @@ class AgendamentoController extends Controller
         return redirect()->back()->with('success', 'Presença confirmada!');
     }
 
-    public function realizar(Request $request, Agendamento $agendamento)
+    public function realizar(Request $request, ?Barbearia $barbearia = null, ?Agendamento $agendamento = null)
     {
+        abort_if(!$agendamento, 404);
         $barbeiro = Auth::guard('barbeiro')->user();
 
         if (!$barbeiro->hasRole('proprietario') && $agendamento->barbeiro_id !== $barbeiro->id) {
@@ -118,8 +120,9 @@ class AgendamentoController extends Controller
         return redirect()->back()->with('success', $msg);
     }
 
-    public function cancelar(Request $request, Agendamento $agendamento)
+    public function cancelar(Request $request, ?Barbearia $barbearia = null, ?Agendamento $agendamento = null)
     {
+        abort_if(!$agendamento, 404);
         $barbeiro = Auth::guard('barbeiro')->user();
 
         if (!$barbeiro->hasRole('proprietario') && $agendamento->barbeiro_id !== $barbeiro->id) {

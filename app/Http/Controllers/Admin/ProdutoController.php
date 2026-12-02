@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\TenantScoped;
+use App\Models\Barbearia;
 use App\Models\CategoriaProduto;
 use App\Models\Produto;
 use Illuminate\Http\Request;
@@ -64,8 +65,9 @@ class ProdutoController extends Controller
         return redirect()->back()->with('success', 'Produto cadastrado com sucesso!');
     }
 
-    public function update(Request $request, Produto $produto)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?Produto $produto = null)
     {
+        abort_if(!$produto, 404);
         $data = $request->validate([
             'nome' => 'required|string|max:255',
             'categoria' => 'nullable|string|max:100',
@@ -81,8 +83,9 @@ class ProdutoController extends Controller
         return redirect()->back()->with('success', 'Produto atualizado com sucesso!');
     }
 
-    public function destroy(Request $request, Produto $produto)
+    public function destroy(Request $request, ?Barbearia $barbearia = null, ?Produto $produto = null)
     {
+        abort_if(!$produto, 404);
         $produto->delete();
         return response()->json(['success' => true, 'message' => 'Produto excluído com sucesso']);
     }

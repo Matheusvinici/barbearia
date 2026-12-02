@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Barbearia;
 use Illuminate\Http\Request;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
@@ -39,15 +40,17 @@ class RoleController extends Controller
         return redirect()->route('admin.roles.index')->with('success', 'Papel criado com sucesso!');
     }
 
-    public function edit(Role $role)
+    public function edit(?Barbearia $barbearia = null, ?Role $role = null)
     {
+        abort_if(!$role, 404);
         $role->load('permissions');
         $permissions = Permission::where('guard_name', $role->guard_name)->orderBy('name')->get();
         return view('admin.roles.edit', compact('role', 'permissions'));
     }
 
-    public function update(Request $request, Role $role)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?Role $role = null)
     {
+        abort_if(!$role, 404);
         $request->validate([
             'name' => 'required|string|max:255|unique:roles,name,' . $role->id . ',id,guard_name,' . $role->guard_name,
             'permissions' => 'nullable|array',
@@ -65,8 +68,9 @@ class RoleController extends Controller
         return redirect()->route('admin.roles.index')->with('success', 'Papel atualizado com sucesso!');
     }
 
-    public function destroy(Role $role)
+    public function destroy(?Barbearia $barbearia = null, ?Role $role = null)
     {
+        abort_if(!$role, 404);
         if ($role->name === 'admin') {
             return response()->json(['success' => false, 'message' => 'Não é possível excluir o papel admin']);
         }

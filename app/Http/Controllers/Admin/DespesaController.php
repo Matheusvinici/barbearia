@@ -120,8 +120,9 @@ class DespesaController extends Controller
         return redirect()->to($route)->with('success', 'Despesa cadastrada com sucesso!');
     }
 
-    public function edit(Despesa $despesa)
+    public function edit(?Barbearia $barbearia = null, ?Despesa $despesa = null)
     {
+        abort_if(!$despesa, 404);
         $barbearias = $this->getTenantBarbearias();
         $tenantSlug = $this->isTenantContext() ? $this->getTenant()->slug : null;
         $updateRoute = $tenantSlug
@@ -140,8 +141,9 @@ class DespesaController extends Controller
         ]);
     }
 
-    public function update(Request $request, Despesa $despesa)
+    public function update(Request $request, ?Barbearia $barbearia = null, ?Despesa $despesa = null)
     {
+        abort_if(!$despesa, 404);
         $data = $request->validate([
             'descricao' => 'required|string|max:255',
             'valor' => 'required|numeric|min:0',
@@ -168,14 +170,16 @@ class DespesaController extends Controller
         return redirect()->to($route)->with('success', 'Despesa atualizada com sucesso!');
     }
 
-    public function destroy(Despesa $despesa)
+    public function destroy(?Barbearia $barbearia = null, ?Despesa $despesa = null)
     {
+        abort_if(!$despesa, 404);
         $despesa->delete();
         return response()->json(['success' => true, 'message' => 'Despesa excluída com sucesso']);
     }
 
-    public function togglePago(Despesa $despesa)
+    public function togglePago(?Barbearia $barbearia = null, ?Despesa $despesa = null)
     {
+        abort_if(!$despesa, 404);
         $despesa->update([
             'pago' => !$despesa->pago,
             'data_pagamento' => !$despesa->pago ? now() : null,

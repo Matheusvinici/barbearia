@@ -2,13 +2,24 @@
 @section('title', $servico->nome)
 @section('breadcrumb', 'Serviços')
 
+@php
+    if (!function_exists('servicoRoute')) {
+        function servicoRoute($name, $params = []) {
+            $slug = request()->route('barbearia')?->slug;
+            if (!$slug) return route('admin.' . $name, $params);
+            $params = is_array($params) ? $params : [$params];
+            return route('tenant.admin.' . $name, array_merge([$slug], $params));
+        }
+    }
+@endphp
+
 @section('content')
 <div class="card">
     <div class="card-header d-flex justify-content-between">
         <h5>{{ $servico->nome }}</h5>
         <div>
-            <a href="{{ route('admin.servicos.edit', $servico) }}" class="btn btn-warning btn-sm"><i class="fas fa-edit"></i> Editar</a>
-            <a href="{{ route('admin.servicos.index') }}" class="btn btn-secondary btn-sm"><i class="fas fa-list"></i> Voltar</a>
+            <a href="{{ servicoRoute('servicos.edit', $servico) }}" class="btn btn-warning btn-sm"><i class="fas fa-edit"></i> Editar</a>
+            <a href="{{ servicoRoute('servicos.index') }}" class="btn btn-secondary btn-sm"><i class="fas fa-list"></i> Voltar</a>
         </div>
     </div>
     <div class="card-body">

@@ -92,8 +92,9 @@ class BloqueioController extends Controller
         return redirect()->to($route)->with('success', 'Bloqueio cadastrado com sucesso!');
     }
 
-    public function destroy(BloqueioAgenda $bloqueio)
+    public function destroy(?Barbearia $barbearia = null, ?BloqueioAgenda $bloqueio = null)
     {
+        abort_if(!$bloqueio, 404);
         $isBarbeiro = Auth::guard('barbeiro')->check();
 
         if ($isBarbeiro) {

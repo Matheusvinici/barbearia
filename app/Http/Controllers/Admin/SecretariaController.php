@@ -81,8 +81,9 @@ class SecretariaController extends Controller
         return redirect()->to($route)->with('success', 'Secretária cadastrada com sucesso!');
     }
 
-    public function edit($id)
+    public function edit(?Barbearia $barbearia = null, $id = null)
     {
+        abort_if(!$id, 404);
         $secretaria = User::with('barbearias', 'permissions')->findOrFail($id);
 
         if (!$secretaria->hasRole('secretaria')) {
@@ -106,8 +107,9 @@ class SecretariaController extends Controller
         ]);
     }
 
-    public function update(Request $request, $id)
+    public function update(Request $request, ?Barbearia $barbearia = null, $id = null)
     {
+        abort_if(!$id, 404);
         $secretaria = User::findOrFail($id);
 
         $data = $request->validate([
@@ -147,8 +149,9 @@ class SecretariaController extends Controller
         return redirect()->to($route)->with('success', 'Secretária atualizada com sucesso!');
     }
 
-    public function toggleAtivo($id)
+    public function toggleAtivo(?Barbearia $barbearia = null, $id = null)
     {
+        abort_if(!$id, 404);
         $secretaria = User::findOrFail($id);
 
         $pivot = $secretaria->barbearias()->first();
@@ -161,8 +164,9 @@ class SecretariaController extends Controller
         return response()->json(['success' => true]);
     }
 
-    public function destroy($id)
+    public function destroy(?Barbearia $barbearia = null, $id = null)
     {
+        abort_if(!$id, 404);
         $secretaria = User::findOrFail($id);
 
         if ($secretaria->hasRole('secretaria')) {

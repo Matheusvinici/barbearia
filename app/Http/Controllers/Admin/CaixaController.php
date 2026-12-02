@@ -71,7 +71,7 @@ class CaixaController extends Controller
         return view('admin.caixa.index', compact('caixas', 'barbearias', 'barbeariaFilter'));
     }
 
-    public function show($caixa)
+    public function show(?Barbearia $barbearia = null, $caixa = null)
     {
         $route = $this->isTenantContext()
             ? route('tenant.admin.caixa.index', $this->getTenant()->slug)
@@ -80,7 +80,7 @@ class CaixaController extends Controller
         return redirect()->to($route);
     }
 
-    public function edit($caixa)
+    public function edit(?Barbearia $barbearia = null, $caixa = null)
     {
         $route = $this->isTenantContext()
             ? route('tenant.admin.caixa.index', $this->getTenant()->slug)
@@ -89,7 +89,7 @@ class CaixaController extends Controller
         return redirect()->to($route);
     }
 
-    public function update(Request $request, $caixa)
+    public function update(Request $request, ?Barbearia $barbearia = null, $caixa = null)
     {
         $caixa = Caixa::findOrFail($caixa);
         $this->authorizeCaixa($caixa);
@@ -165,7 +165,7 @@ class CaixaController extends Controller
         return redirect()->to($route)->with('success', 'Caixa aberto com sucesso!');
     }
 
-    public function fechar(Request $request, $caixa)
+    public function fechar(Request $request, ?Barbearia $barbearia = null, $caixa = null)
     {
         $caixa = Caixa::findOrFail($caixa);
         $this->authorizeCaixa($caixa);
@@ -189,7 +189,7 @@ class CaixaController extends Controller
         return redirect()->to($route)->with('success', 'Caixa fechado com sucesso!');
     }
 
-    public function reabrir(Request $request, $caixa)
+    public function reabrir(Request $request, ?Barbearia $barbearia = null, $caixa = null)
     {
         $caixa = Caixa::findOrFail($caixa);
         $this->authorizeCaixa($caixa);

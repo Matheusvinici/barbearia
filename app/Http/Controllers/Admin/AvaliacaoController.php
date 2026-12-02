@@ -40,8 +40,9 @@ class AvaliacaoController extends Controller
         return response()->json(['html' => $html]);
     }
 
-    public function responder(Request $request, Avaliacao $avaliacao)
+    public function responder(Request $request, ?Barbearia $barbearia = null, ?Avaliacao $avaliacao = null)
     {
+        abort_if(!$avaliacao, 404);
         $request->validate(['resposta' => 'required|string|max:1000']);
 
         $avaliacao->update([
