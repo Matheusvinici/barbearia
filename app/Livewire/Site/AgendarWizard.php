@@ -309,7 +309,7 @@ class AgendarWizard extends Component
         $hoje = Carbon::today();
         Carbon::setLocale('pt_BR');
 
-        for ($i = 0; $i < 14; $i++) {
+        for ($i = 0; $i < 30; $i++) {
             $data = $hoje->copy()->addDays($i);
             $diaSemana = $data->dayOfWeek;
             if (!in_array($diaSemana, $diasArray)) continue;

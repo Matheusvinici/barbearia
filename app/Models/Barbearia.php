@@ -124,12 +124,18 @@ class Barbearia extends Model
 
     public function getLogoUrlAttribute()
     {
-        return $this->logo ? asset('storage/' . $this->logo) : asset('images/logo.jpg');
+        if ($this->logo && \Illuminate\Support\Facades\Storage::disk('public')->exists($this->logo)) {
+            return asset('storage/' . $this->logo);
+        }
+        return asset('images/logo.jpg');
     }
 
     public function getBackgroundUrlAttribute()
     {
-        return $this->background_image ? asset('storage/' . $this->background_image) : asset('images/frenteBarbearia.jpg');
+        if ($this->background_image && \Illuminate\Support\Facades\Storage::disk('public')->exists($this->background_image)) {
+            return asset('storage/' . $this->background_image);
+        }
+        return asset('images/frenteBarbearia.jpg');
     }
 
     public function avaliacoes()

@@ -21,7 +21,16 @@ class Servico extends Model
 
     public function getFotoUrlAttribute()
     {
-        return $this->foto ? asset('storage/' . $this->foto) : null;
+        if (!$this->foto) {
+            return null;
+        }
+        // Se o banco aponta para um arquivo que não existe mais no disco
+        // (troca de hospedagem / redeploy sem volume), retorna null para a
+        // view exibir o ícone fallback em vez de imagem quebrada.
+        if (!\Illuminate\Support\Facades\Storage::disk('public')->exists($this->foto)) {
+            return null;
+        }
+        return asset('storage/' . $this->foto);
     }
 
     protected function casts(): array
