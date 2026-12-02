@@ -82,17 +82,21 @@ class AgendamentosTable extends Component
 
     private function registrarUsoPlano(Agendamento $ag)
     {
-        $ag->load('cliente.planos', 'servicos');
+        $ag->load('cliente.planos.plano.quotas', 'cliente.planos.usos', 'servicos');
         $cp = $ag->cliente?->planos?->where('ativo', true)->first();
         if (!$cp) return;
+        if (!$cp->pago || $cp->expirado || !$cp->ativo) return;
+        if (ClientePlanoUso::where('agendamento_id', $ag->id)->exists()) return;
 
         foreach ($ag->servicos as $servico) {
+            if (!$cp->isServicoDentroDaCota($servico->id)) continue;
             ClientePlanoUso::create([
                 'cliente_plano_id' => $cp->id,
                 'agendamento_id' => $ag->id,
                 'servico_id' => $servico->id,
                 'usado_em' => now(),
             ]);
+            $cp->load('usos');
         }
     }
 

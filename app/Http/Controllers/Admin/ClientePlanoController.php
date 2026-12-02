@@ -21,7 +21,10 @@ class ClientePlanoController extends Controller
 
     public function index()
     {
-        $query = ClientePlano::with(['cliente', 'plano.quotas.servico', 'usos']);
+        // Index mostra SÓ o vínculo atual (ativo) de cada cliente.
+        // Histórico completo fica no botão "Histórico" por cliente.
+        $query = ClientePlano::with(['cliente', 'plano.quotas.servico', 'usos', 'usos.agendamento', 'caixaMovimentacoes.caixa'])
+            ->where('ativo', true);
         if ($this->isTenantContext()) {
             $query->whereIn('barbearia_id', $this->tenantIds());
         }
@@ -33,6 +36,100 @@ class ClientePlanoController extends Controller
             $clientes = Cliente::whereIn('barbearia_id', $this->tenantIds())->orderBy('nome')->get();
         }
         return view('admin.clientes-planos.index', compact('vinculos', 'planos', 'clientes'));
+    }
+
+    /**
+     * Histórico do cliente: atual + anteriores, com cotas, agendamentos e caixa.
+     */
+    public function historico(Request $request, ?Barbearia $barbearia = null, ?Cliente $cliente = null)
+    {
+        abort_if(!$cliente, 404);
+        $q = ClientePlano::with([
+            'plano.quotas.servico',
+            'usos.servico',
+            'usos.agendamento.barbeiro',
+            'usos.agendamento.servicos',
+            'caixaMovimentacoes.caixa',
+            'renovadoDe.plano',
+        ])->where('cliente_id', $cliente->id);
+        if ($this->isTenantContext()) {
+            $q->whereIn('barbearia_id', $this->tenantIds());
+        }
+        $historico = $q->orderByDesc('data_inicio')->orderByDesc('id')->get()->map(function ($cp) use ($cliente) {
+            $validade = $cp->vencimento ?? $cp->data_fim;
+            // Agendamentos realizados no período do vínculo que NÃO usaram o plano
+            // (explica o "Nenhum agendamento usado" quando o serviço foi pago à parte)
+            $usadosIds = $cp->usos->pluck('agendamento_id')->filter()->all();
+            $qAg = \App\Models\Agendamento::with(['servicos', 'barbeiro'])
+                ->where('cliente_id', $cliente->id)
+                ->where('status', 'realizado')
+                ->whereNotIn('id', array_merge($usadosIds, [0]));
+            if ($cp->data_inicio) $qAg->whereDate('data', '>=', $cp->data_inicio->format('Y-m-d'));
+            if ($validade) $qAg->whereDate('data', '<=', $validade->format('Y-m-d'));
+            $avulsos = $qAg->orderByDesc('data')->get()->map(fn($a) => [
+                'id' => $a->id,
+                'data' => $a->data?->format('d/m/Y'),
+                'hora' => $a->hora_inicio?->format('H:i'),
+                'barbeiro' => $a->barbeiro->nome ?? '-',
+                'servicos' => $a->servicos->pluck('nome')->implode(', '),
+                'forma_pagamento' => $a->forma_pagamento,
+                'usar_plano' => (bool) $a->usar_plano,
+            ])->values();
+            return [
+                'id' => $cp->id,
+                'plano_nome' => $cp->plano->nome ?? '-',
+                'plano_valor' => (float) ($cp->plano->valor ?? 0),
+                'data_inicio' => $cp->data_inicio?->format('Y-m-d'),
+                'data_inicio_br' => $cp->data_inicio?->format('d/m/Y'),
+                'data_fim' => $validade?->format('Y-m-d'),
+                'data_fim_br' => $validade?->format('d/m/Y'),
+                'ativo' => (bool) $cp->ativo,
+                'expirado' => $cp->expirado,
+                'pago' => (bool) $cp->pago,
+                'pago_em' => $cp->pago_em?->format('d/m/Y H:i'),
+                'valor_pago' => (float) ($cp->valor_pago ?? 0),
+                'forma_pagamento' => $cp->forma_pagamento,
+                'observacoes' => $cp->observacoes,
+                'renovado_de_id' => $cp->renovado_de_id,
+                'bonus_quotas' => $cp->getBonusQuotasArray(),
+                'total_contratada' => $cp->total_contratada,
+                'total_usada' => $cp->total_usada,
+                'total_restante' => $cp->total_restante,
+                'quotas' => $cp->saldo->map(fn($s) => [
+                    'servico_id' => $s['servico_id'],
+                    'servico_nome' => $cp->plano->quotas->where('servico_id', $s['servico_id'])->first()?->servico->nome ?? ('Serv#' . $s['servico_id']),
+                    'base' => $s['base'] ?? $s['contratada'],
+                    'bonus' => $s['bonus'] ?? 0,
+                    'contratada' => $s['contratada'],
+                    'usada' => $s['usada'],
+                    'restante' => $s['restante'],
+                ])->values(),
+                'usos' => $cp->usos->map(fn($u) => [
+                    'id' => $u->id,
+                    'servico' => $u->servico->nome ?? ('Serv#' . $u->servico_id),
+                    'usado_em' => $u->usado_em?->format('d/m/Y H:i'),
+                    'agendamento_id' => $u->agendamento_id,
+                    'agendamento_data' => $u->agendamento?->data?->format('d/m/Y'),
+                    'agendamento_hora' => $u->agendamento?->hora_inicio?->format('H:i'),
+                    'barbeiro' => $u->agendamento?->barbeiro->nome ?? '-',
+                ])->values(),
+                'avulsos' => $avulsos,
+                'caixa' => $cp->caixaMovimentacoes->map(fn($m) => [
+                    'id' => $m->id,
+                    'caixa_id' => $m->caixa_id,
+                    'caixa_data' => $m->caixa?->data?->format('d/m/Y') ?? '-',
+                    'valor' => (float) $m->valor,
+                    'tipo' => $m->tipo,
+                    'descricao' => $m->descricao,
+                ])->values(),
+            ];
+        })->values();
+
+        return response()->json([
+            'cliente_id' => $cliente->id,
+            'cliente_nome' => $cliente->nome,
+            'historico' => $historico,
+        ]);
     }
 
     public function store(Request $request)
@@ -141,6 +238,109 @@ class ClientePlanoController extends Controller
         return redirect()->to($route)->with('success', 'Vínculo atualizado com sucesso!');
     }
 
+    /**
+     * Renova o plano de um cliente: encerra o vínculo atual (ativo=false)
+     * e cria um novo vínculo para o mesmo cliente.
+     * Se somar_cotas=true, as cotas restantes do vínculo anterior são
+     * somadas como bônus no novo vínculo.
+     * Pagamento (quando pago) entra no Caixa automaticamente.
+     */
+    public function renew(Request $request, ?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
+    {
+        abort_if(!$clientesPlano, 404);
+        $clientesPlano->load(['cliente', 'plano.quotas', 'usos']);
+
+        $data = $request->validate([
+            'plano_id' => 'nullable|exists:planos,id',
+            'data_inicio' => 'nullable|date',
+            'data_fim' => 'nullable|date|after_or_equal:data_inicio',
+            'vencimento' => 'nullable|date|after_or_equal:data_inicio',
+            'valor_pago' => 'nullable|numeric|min:0',
+            'forma_pagamento' => 'nullable|string|max:50',
+            'pago' => 'boolean',
+            'somar_cotas' => 'boolean',
+            'observacoes' => 'nullable|string',
+        ]);
+
+        $planoId = $data['plano_id'] ?? $clientesPlano->plano_id;
+        $plano = Plano::find($planoId);
+
+        // Data início: informada > dia seguinte ao vencimento anterior (se futuro) > hoje
+        $validadeAnterior = $clientesPlano->vencimento ?? $clientesPlano->data_fim;
+        $inicioSugerido = Carbon::now()->startOfDay();
+        if ($validadeAnterior && Carbon::parse($validadeAnterior)->startOfDay()->gte($inicioSugerido)) {
+            $inicioSugerido = Carbon::parse($validadeAnterior)->startOfDay()->addDay();
+        }
+        $dataInicio = !empty($data['data_inicio'])
+            ? Carbon::parse($data['data_inicio'])->startOfDay()
+            : $inicioSugerido;
+
+        // Duração anterior para sugerir o novo vencimento (fallback 30 dias)
+        $duracaoDias = 30;
+        if ($clientesPlano->data_inicio && $validadeAnterior) {
+            $duracaoDias = max(1, Carbon::parse($clientesPlano->data_inicio)->startOfDay()
+                ->diffInDays(Carbon::parse($validadeAnterior)->startOfDay()));
+        }
+        $vencimento = !empty($data['vencimento'])
+            ? Carbon::parse($data['vencimento'])->startOfDay()
+            : (!empty($data['data_fim'])
+                ? Carbon::parse($data['data_fim'])->startOfDay()
+                : $dataInicio->copy()->addDays($duracaoDias));
+
+        $pago = $request->boolean('pago', false);
+        $valorPago = $data['valor_pago'] ?? null;
+        if ($pago && ($valorPago === null || $valorPago === '')) {
+            $valorPago = $plano?->valor ?? $clientesPlano->valor_pago ?? 0;
+        }
+
+        // Soma de cotas restantes: carrega saldo do vínculo atual por serviço
+        $somarCotas = $request->boolean('somar_cotas', true);
+        $bonus = [];
+        if ($somarCotas) {
+            foreach ($clientesPlano->saldo as $s) {
+                if (($s['restante'] ?? 0) > 0) {
+                    $bonus[(string) $s['servico_id']] = (int) $s['restante'];
+                }
+            }
+        }
+
+        // Encerra o vínculo anterior (mantém histórico + usos + agendamentos)
+        $clientesPlano->update(['ativo' => false]);
+
+        $novo = ClientePlano::create([
+            'barbearia_id' => $clientesPlano->barbearia_id,
+            'cliente_id' => $clientesPlano->cliente_id,
+            'plano_id' => $planoId,
+            'data_inicio' => $dataInicio->format('Y-m-d'),
+            'data_fim' => $vencimento->format('Y-m-d'),
+            'vencimento' => $vencimento->format('Y-m-d'),
+            'valor_pago' => $valorPago,
+            'forma_pagamento' => $data['forma_pagamento'] ?? $clientesPlano->forma_pagamento,
+            'pago' => $pago,
+            'pago_em' => $pago ? now() : null,
+            'ativo' => true,
+            'cpf' => $clientesPlano->cpf,
+            'observacoes' => $data['observacoes'] ?? null,
+            'bonus_quotas' => !empty($bonus) ? $bonus : null,
+            'renovado_de_id' => $clientesPlano->id,
+        ]);
+
+        // Quando pago: vincula ao financeiro (Caixa) automaticamente
+        if ($novo->pago && $novo->valor_pago > 0) {
+            $this->registrarPagamentoNoCaixa($novo);
+        }
+
+        $route = $this->isTenantContext()
+            ? route('tenant.admin.clientes-planos.index', $this->getTenant()->slug)
+            : route('admin.clientes-planos.index');
+
+        $msgBonus = !empty($bonus)
+            ? ' Cotas restantes somadas: ' . collect($bonus)->map(fn($q, $sid) => "{$q}x serv#{$sid}")->implode(', ') . '.'
+            : '';
+
+        return redirect()->to($route)->with('success', "Plano renovado para {$novo->cliente->nome}! Novo período: {$dataInicio->format('d/m/Y')} a {$vencimento->format('d/m/Y')}.{$msgBonus}");
+    }
+
     public function destroy(?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
     {
         abort_if(!$clientesPlano, 404);
@@ -161,20 +361,20 @@ class ClientePlanoController extends Controller
         $vinculos = $query->get();
 
         $dados = $vinculos->map(function ($cp) {
-            $quotas = $cp->plano->quotas->map(function ($q) use ($cp) {
-                $usos = $cp->usos->where('servico_id', $q->servico_id)->count();
-                $dentro = $usos < $q->quantidade;
+            $quotas = $cp->saldo->map(function ($s) use ($cp) {
+                $nome = $cp->plano->quotas->where('servico_id', $s['servico_id'])->first()?->servico->nome ?? ('Serv#'.$s['servico_id']);
+                $dentro = $s['restante'] > 0;
                 return [
-                    'servico' => $q->servico->nome,
-                    'contratada' => $q->quantidade,
-                    'utilizada' => $usos,
-                    'restante' => max(0, $q->quantidade - $usos),
+                    'servico' => $nome . (($s['bonus'] ?? 0) > 0 ? " (base {$s['base']}+bônus {$s['bonus']})" : ''),
+                    'contratada' => $s['contratada'],
+                    'utilizada' => $s['usada'],
+                    'restante' => $s['restante'],
                     'dentro_da_cota' => $dentro,
                 ];
             });
 
-            $totalUsos = $cp->usos->count();
-            $totalQuotas = $cp->plano->quotas->sum('quantidade');
+            $totalUsos = $cp->total_usada;
+            $totalQuotas = $cp->total_contratada;
             $todasDentro = $quotas->every('dentro_da_cota');
 
             return [
@@ -220,12 +420,14 @@ class ClientePlanoController extends Controller
                 'pago' => (bool) $cp->pago,
                 'valor_pago' => $cp->valor_pago,
                 'forma_pagamento' => $cp->forma_pagamento,
-                'quotas' => $cp->plano->quotas->map(fn($q) => [
-                    'servico_id' => $q->servico_id,
-                    'servico_nome' => $q->servico->nome,
-                    'quantidade' => $q->quantidade,
-                    'usada' => $cp->usos->where('servico_id', $q->servico_id)->count(),
-                    'restante' => max(0, $q->quantidade - $cp->usos->where('servico_id', $q->servico_id)->count()),
+                'quotas' => $cp->saldo->map(fn($s) => [
+                    'servico_id' => $s['servico_id'],
+                    'servico_nome' => $cp->plano->quotas->where('servico_id', $s['servico_id'])->first()?->servico->nome ?? ('Serv#'.$s['servico_id']),
+                    'quantidade' => $s['contratada'],
+                    'base' => $s['base'] ?? $s['contratada'],
+                    'bonus' => $s['bonus'] ?? 0,
+                    'usada' => $s['usada'],
+                    'restante' => $s['restante'],
                 ])->values(),
                 'total_contratada' => $cp->total_contratada,
                 'total_usada' => $cp->total_usada,

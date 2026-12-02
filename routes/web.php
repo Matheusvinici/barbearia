@@ -194,8 +194,10 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
             Route::post('/', [ClientePlanoController::class, 'store'])->name('store');
             Route::get('/dashboard', [ClientePlanoController::class, 'dashboard'])->name('dashboard');
             Route::get('/cliente/{cliente}/plano-info', [ClientePlanoController::class, 'clientePlanoInfo'])->name('cliente-plano-info');
+            Route::get('/cliente/{cliente}/historico', [ClientePlanoController::class, 'historico'])->name('historico');
             Route::get('/{clientesPlano}/edit', [ClientePlanoController::class, 'edit'])->name('edit');
             Route::put('/{clientesPlano}', [ClientePlanoController::class, 'update'])->name('update');
+            Route::post('/{clientesPlano}/renovar', [ClientePlanoController::class, 'renew'])->name('renew');
             Route::delete('/{clientesPlano}', [ClientePlanoController::class, 'destroy'])->name('destroy');
         });
 
@@ -385,8 +387,10 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
             Route::post('/', [ClientePlanoController::class, 'store'])->name('store');
             Route::get('/dashboard', [ClientePlanoController::class, 'dashboard'])->name('dashboard');
             Route::get('/cliente/{cliente}/plano-info', [ClientePlanoController::class, 'clientePlanoInfo'])->name('cliente-plano-info');
+            Route::get('/cliente/{cliente}/historico', [ClientePlanoController::class, 'historico'])->name('historico');
             Route::get('/{clientesPlano}/edit', [ClientePlanoController::class, 'edit'])->name('edit');
             Route::put('/{clientesPlano}', [ClientePlanoController::class, 'update'])->name('update');
+            Route::post('/{clientesPlano}/renovar', [ClientePlanoController::class, 'renew'])->name('renew');
             Route::delete('/{clientesPlano}', [ClientePlanoController::class, 'destroy'])->name('destroy');
         });
 

@@ -79,9 +79,14 @@ class AgendamentoController extends Controller
             'forma_pagamento' => 'required|string|max:50',
             'usar_plano' => 'nullable|boolean',
             'cliente_plano_id' => 'nullable|exists:cliente_plano,id',
+            'desconto' => 'nullable|boolean',
+            'valor_desconto' => 'nullable|numeric|min:0',
         ]);
         $usarPlano = $request->boolean('usar_plano', $agendamento->usar_plano);
         if (($data['forma_pagamento'] ?? null) === 'Plano') $usarPlano = true;
+        $querDesconto = $request->boolean('desconto');
+        $valorDescontoReq = max(0, (float) ($data['valor_desconto'] ?? 0));
+        $totalOriginal = (float) $agendamento->total;
         $clientePlanoId = $data['cliente_plano_id'] ?? $agendamento->cliente_plano_id;
         if ($usarPlano && !$clientePlanoId) $clientePlanoId = $agendamento->plano_info?->id;
 
@@ -93,29 +98,56 @@ class AgendamentoController extends Controller
         ]);
 
         $ag = $agendamento->fresh()->load(['servicos', 'cliente', 'clientePlano.plano', 'clientePlano.usos']);
+        $descontoAplicado = false;
+        $valorDescontoFinal = 0.0;
         if ($usarPlano) {
             $resumo = $ag->resumo_plano;
             if ($resumo['tem_plano'] && !$resumo['expirado'] && $resumo['pago']) {
                 if ($resumo['dentro']) {
-                    // sem cobrança
+                    // sem cobrança (desconto irrelevante)
                 } else {
                     $valorExcedente = (float) $resumo['valor_excedente'];
                     if ($valorExcedente > 0) {
-                        $this->registrarNoCaixa($ag, $valorExcedente, "Serviço realizado (excedente plano {$resumo['plano_nome']}) - {$ag->cliente->nome}");
+                        $valorDescontoFinal = $querDesconto ? min($valorDescontoReq, $valorExcedente) : 0;
+                        $descontoAplicado = $valorDescontoFinal > 0;
+                        $valorCobrar = max(0, $valorExcedente - $valorDescontoFinal);
+                        $desc = "Serviço realizado (excedente plano {$resumo['plano_nome']}) - {$ag->cliente->nome}";
+                        if ($descontoAplicado) $desc .= " (desconto R$ " . number_format($valorDescontoFinal, 2, ',', '.') . ")";
+                        if ($valorCobrar > 0) {
+                            $this->registrarNoCaixa($ag, $valorCobrar, $desc);
+                        }
+                        $ag->update(['total_original' => $totalOriginal, 'desconto' => $descontoAplicado, 'valor_desconto' => $valorDescontoFinal]);
+                        $ag = $ag->fresh()->load(['servicos', 'cliente']);
                     }
                 }
             } else {
-                $this->registrarNoCaixa($ag);
+                $valorDescontoFinal = $querDesconto ? min($valorDescontoReq, $totalOriginal) : 0;
+                $descontoAplicado = $valorDescontoFinal > 0;
+                $valorCobrar = max(0, $totalOriginal - $valorDescontoFinal);
+                $ag->update(['total_original' => $totalOriginal, 'total' => $valorCobrar, 'desconto' => $descontoAplicado, 'valor_desconto' => $valorDescontoFinal]);
+                $ag = $ag->fresh()->load(['servicos', 'cliente']);
+                $this->registrarNoCaixa($ag, null, $this->descricaoComDesconto($ag));
             }
         } else {
-            $this->registrarNoCaixa($ag);
+            $valorDescontoFinal = $querDesconto ? min($valorDescontoReq, $totalOriginal) : 0;
+            $descontoAplicado = $valorDescontoFinal > 0;
+            $valorCobrar = max(0, $totalOriginal - $valorDescontoFinal);
+            $ag->update(['total_original' => $totalOriginal, 'total' => $valorCobrar, 'desconto' => $descontoAplicado, 'valor_desconto' => $valorDescontoFinal]);
+            $ag = $ag->fresh()->load(['servicos', 'cliente']);
+            $this->registrarNoCaixa($ag, null, $this->descricaoComDesconto($ag));
         }
         if ($usarPlano) $this->registrarUsoPlano($ag);
 
         $msg = 'Serviço marcado como realizado!';
+        $agMsg = $ag->fresh();
         if ($usarPlano && isset($resumo) && $resumo['tem_plano'] && !$resumo['expirado'] && $resumo['pago']) {
             if ($resumo['dentro']) $msg = 'Serviço realizado com plano (sem cobrança, dentro da cota).';
-            elseif ($resumo['valor_excedente'] > 0) $msg = 'Serviço realizado! Excedente de R$ ' . number_format($resumo['valor_excedente'], 2, ',', '.') . ' lançado no caixa.';
+            elseif ($resumo['valor_excedente'] > 0) {
+                $final = max(0, (float) $resumo['valor_excedente'] - (float) ($agMsg->valor_desconto ?? 0));
+                $msg = 'Serviço realizado! Excedente de R$ ' . number_format($final, 2, ',', '.') . ' lançado no caixa.';
+            }
+        } elseif ($agMsg->desconto) {
+            $msg = 'Serviço realizado com desconto! Valor final R$ ' . number_format((float) $agMsg->total, 2, ',', '.') . ' lançado no caixa.';
         }
         return redirect()->back()->with('success', $msg);
     }
@@ -134,19 +166,31 @@ class AgendamentoController extends Controller
         return redirect()->back()->with('success', 'Agendamento cancelado.');
     }
 
+    private function descricaoComDesconto(Agendamento $ag): string
+    {
+        $base = "Serviço realizado por {$ag->barbeiro->nome} - {$ag->cliente->nome}";
+        if ($ag->desconto && (float) $ag->valor_desconto > 0) {
+            $base .= " (desconto R$ " . number_format((float) $ag->valor_desconto, 2, ',', '.') . ")";
+        }
+        return $base;
+    }
+
     private function registrarUsoPlano(Agendamento $ag)
     {
-        $ag->load(['cliente.planos', 'servicos', 'clientePlano']);
+        $ag->load(['cliente.planos.plano.quotas', 'cliente.planos.usos', 'servicos', 'clientePlano.plano.quotas', 'clientePlano.usos']);
         $cp = $ag->clientePlano ?? $ag->cliente?->planos?->where('ativo', true)->first();
         if (!$cp) return;
+        if (!$cp->pago || $cp->expirado || !$cp->ativo) return;
         if (ClientePlanoUso::where('agendamento_id', $ag->id)->exists()) return;
         foreach ($ag->servicos as $servico) {
+            if (!$cp->isServicoDentroDaCota($servico->id)) continue;
             ClientePlanoUso::create([
                 'cliente_plano_id' => $cp->id,
                 'agendamento_id' => $ag->id,
                 'servico_id' => $servico->id,
                 'usado_em' => now(),
             ]);
+            $cp->load('usos');
         }
     }
 

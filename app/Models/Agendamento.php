@@ -19,6 +19,9 @@ class Agendamento extends Model
         'hora_fim',
         'status',
         'total',
+        'total_original',
+        'desconto',
+        'valor_desconto',
         'forma_pagamento',
         'observacoes',
         'usar_plano',
@@ -39,6 +42,9 @@ class Agendamento extends Model
             'hora_fim' => 'datetime:H:i',
             'encaixe' => 'boolean',
             'total' => 'decimal:2',
+            'total_original' => 'decimal:2',
+            'valor_desconto' => 'decimal:2',
+            'desconto' => 'boolean',
         ];
     }
 

@@ -77,7 +77,7 @@
                                 @php
                                     $realizarRoute = route('barbeiro.agendamentos.realizar', $ag);
                                 @endphp
-                                <button class="action-btn warning" data-action="{{ $realizarRoute }}"
+                                <button class="action-btn warning" data-action="{{ $realizarRoute }}" data-total="{{ (float) ($ag->total ?? 0) }}"
                                     onclick="abrirModalRealizar(this, '{{ addslashes($ag->cliente->nome) }}', '{{ $horaAgd }}')">
                                     <svg class="icon icon-sm"><use href="#i-scissor"/></svg>
                                     <span class="action-label">Realizar</span>
@@ -121,10 +121,32 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
-                    <p id="realizarInfo" class="mb-4"></p>
+                    <p id="realizarInfo" class="mb-2"></p>
+                    <div class="mb-3 p-2 border rounded bg-light">
+                        <div class="form-check">
+                            <input type="checkbox" name="desconto" value="1" id="realizarDescontoB" class="form-check-input" onchange="if(document.getElementById('realizarDescontoFieldsB'))document.getElementById('realizarDescontoFieldsB').style.display=this.checked?'':'none';if(!this.checked)document.getElementById('realizarValorDescontoB').value=0;atualizarDescontoFinalB();">
+                            <label for="realizarDescontoB" class="form-check-label fw-semibold">Aplicar desconto? (cliente sem plano)</label>
+                        </div>
+                        <div id="realizarDescontoFieldsB" style="display:none" class="mt-2">
+                            <div class="row g-2">
+                                <div class="col-4">
+                                    <label class="form-label small mb-1">Valor total</label>
+                                    <input type="text" id="realizarValorServicoB" class="form-control form-control-sm" readonly>
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small mb-1">Desconto R$ (digite)</label>
+                                    <input type="number" step="0.01" min="0" name="valor_desconto" id="realizarValorDescontoB" class="form-control form-control-sm" placeholder="0,00" value="0" oninput="atualizarDescontoFinalB()">
+                                <div class="col-4">
+                                    <label class="form-label small mb-1 fw-bold">Vai p/ caixa</label>
+                                    <input type="text" id="realizarValorFinalB" class="form-control form-control-sm fw-bold text-success" readonly>
+                                </div>
+                            </div>
+                            <small class="text-muted">O valor final é o que será lançado no Caixa.</small>
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Forma de Pagamento</label>
-                        <select name="forma_pagamento" class="form-control" required>
+                        <select name="forma_pagamento" id="realizarFormaB" class="form-control" required>
                             <option value="">Selecione...</option>
                             <option value="Dinheiro">Dinheiro</option>
                             <option value="Cartão de Crédito">Cartão de Crédito</option>
@@ -211,10 +233,36 @@ form.d-inline { display: inline; }
 
 @push('scripts')
 <script>
+function fmtMoedaB(v){ return 'R$ ' + (parseFloat(v || 0).toFixed(2).replace('.', ',')); }
+function atualizarDescontoFinalB(){
+    const base = parseFloat(document.getElementById('realizarValorServicoB')?.dataset.base || 0);
+    const desc = parseFloat(document.getElementById('realizarValorDescontoB')?.value || 0);
+    document.getElementById('realizarValorFinalB').value = fmtMoedaB(Math.max(0, base - (isNaN(desc) ? 0 : desc)));
+}
 function abrirModalRealizar(btn, nome, hora) {
     document.getElementById('realizarInfo').textContent = 'Realizar serviço de ' + nome + ' às ' + hora + '?';
     document.getElementById('formRealizar').action = btn.dataset.action;
+    const total = parseFloat(btn.dataset.total || 0);
+    document.getElementById('realizarValorServicoB').value = fmtMoedaB(total);
+    document.getElementById('realizarValorServicoB').dataset.base = total;
+    document.getElementById('realizarDescontoB').checked = false;
+    document.getElementById('realizarDescontoFieldsB').style.display = 'none';
+    document.getElementById('realizarValorDescontoB').value = 0;
+    atualizarDescontoFinalB();
     new bootstrap.Modal(document.getElementById('modalRealizar')).show();
 }
+document.getElementById('realizarDescontoB')?.addEventListener('change', function(){
+    document.getElementById('realizarDescontoFieldsB').style.display = this.checked ? '' : 'none';
+    if(!this.checked) document.getElementById('realizarValorDescontoB').value = 0;
+    atualizarDescontoFinalB();
+});
+document.getElementById('realizarValorDescontoB')?.addEventListener('input', atualizarDescontoFinalB);
+document.getElementById('realizarFormaB')?.addEventListener('change', function(){
+    if(this.value === 'Plano'){
+        document.getElementById('realizarDescontoB').checked = false;
+        document.getElementById('realizarDescontoFieldsB').style.display = 'none';
+        atualizarDescontoFinalB();
+    }
+});
 </script>
 @endpush

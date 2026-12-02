@@ -23,6 +23,8 @@ class ClientePlano extends Model
         'ativo',
         'observacoes',
         'cpf',
+        'bonus_quotas',
+        'renovado_de_id',
     ];
 
     protected $table = 'cliente_plano';
@@ -37,6 +39,7 @@ class ClientePlano extends Model
             'pago' => 'boolean',
             'pago_em' => 'datetime',
             'ativo' => 'boolean',
+            'bonus_quotas' => 'array',
         ];
     }
 
@@ -60,7 +63,40 @@ class ClientePlano extends Model
         return $this->hasMany(ClientePlanoUso::class);
     }
 
-    // Cotas restantes por serviço
+    public function renovadoDe()
+    {
+        return $this->belongsTo(ClientePlano::class, 'renovado_de_id');
+    }
+
+    public function renovacoes()
+    {
+        return $this->hasMany(ClientePlano::class, 'renovado_de_id');
+    }
+
+    public function caixaMovimentacoes()
+    {
+        return $this->morphMany(CaixaMovimentacao::class, 'origem', 'origem_type', 'origem_id');
+    }
+
+    /** Bônus herdado na renovação: [servico_id => qtd] */
+    public function getBonusQuotasArray(): array
+    {
+        $b = $this->bonus_quotas ?? [];
+        if (is_string($b)) {
+            $b = json_decode($b, true) ?: [];
+        }
+        return is_array($b) ? $b : [];
+    }
+
+    /** Quota efetiva = base do plano + bônus herdado */
+    public function getQuotaEfetiva(int $servicoId): int
+    {
+        $base = $this->plano?->quotas->where('servico_id', $servicoId)->first()?->quantidade ?? 0;
+        $bonus = (int) ($this->getBonusQuotasArray()[$servicoId] ?? 0);
+        return $base + $bonus;
+    }
+
+    // Cotas restantes por serviço (base do plano + bônus herdado na renovação)
     public function getSaldoAttribute()
     {
         if (!$this->relationLoaded('plano')) {
@@ -69,15 +105,35 @@ class ClientePlano extends Model
         if (!$this->relationLoaded('usos')) {
             $this->load('usos');
         }
-        return $this->plano->quotas->map(function ($q) {
+        $bonus = $this->getBonusQuotasArray();
+        // Serviços só do plano
+        $rows = $this->plano->quotas->map(function ($q) use ($bonus) {
             $usos = $this->usos->where('servico_id', $q->servico_id)->count();
+            $efetiva = $q->quantidade + (int) ($bonus[$q->servico_id] ?? 0);
             return [
                 'servico_id' => $q->servico_id,
-                'contratada' => $q->quantidade,
+                'contratada' => $efetiva,
+                'base' => $q->quantidade,
+                'bonus' => (int) ($bonus[$q->servico_id] ?? 0),
                 'usada' => $usos,
-                'restante' => max(0, $q->quantidade - $usos),
+                'restante' => max(0, $efetiva - $usos),
             ];
         });
+        // Bônus de serviços que não existem mais no plano atual (ex: trocou de plano)
+        foreach ($bonus as $sid => $qtd) {
+            if (!$this->plano->quotas->where('servico_id', (int) $sid)->count() && $qtd > 0) {
+                $usos = $this->usos->where('servico_id', (int) $sid)->count();
+                $rows->push([
+                    'servico_id' => (int) $sid,
+                    'contratada' => (int) $qtd,
+                    'base' => 0,
+                    'bonus' => (int) $qtd,
+                    'usada' => $usos,
+                    'restante' => max(0, (int) $qtd - $usos),
+                ]);
+            }
+        }
+        return $rows;
     }
 
     public function getValidadeAttribute()
@@ -101,7 +157,8 @@ class ClientePlano extends Model
 
     public function getTotalContratadaAttribute()
     {
-        return $this->plano?->quotas->sum('quantidade') ?? 0;
+        $base = $this->plano?->quotas->sum('quantidade') ?? 0;
+        return $base + array_sum($this->getBonusQuotasArray());
     }
 
     public function getTotalUsadaAttribute()
@@ -117,22 +174,22 @@ class ClientePlano extends Model
     public function isServicoDentroDaCota(int $servicoId, ?int $ignoreAgendamentoId = null): bool
     {
         if ($this->expirado || !$this->pago || !$this->ativo) return false;
-        $quota = $this->plano?->quotas->where('servico_id', $servicoId)->first();
-        if (!$quota || $quota->quantidade <= 0) return false;
+        $efetiva = $this->getQuotaEfetiva($servicoId);
+        if ($efetiva <= 0) return false;
         $usosCount = $this->usos->where('servico_id', $servicoId)->count();
         // Se já existe uso para o agendamento sendo verificado, desconta 1 (não contar o próprio)
         if ($ignoreAgendamentoId) {
             $temUsoDoAgendamento = $this->usos->where('agendamento_id', $ignoreAgendamentoId)->where('servico_id', $servicoId)->isNotEmpty();
             if ($temUsoDoAgendamento) $usosCount--; // não contar o próprio agendamento
         }
-        return $usosCount < $quota->quantidade;
+        return $usosCount < $efetiva;
     }
 
     public function getCotaRestanteParaServico(int $servicoId): int
     {
-        $quota = $this->plano?->quotas->where('servico_id', $servicoId)->first();
-        if (!$quota) return 0;
+        $efetiva = $this->getQuotaEfetiva($servicoId);
+        if ($efetiva <= 0) return 0;
         $usada = $this->usos->where('servico_id', $servicoId)->count();
-        return max(0, $quota->quantidade - $usada);
+        return max(0, $efetiva - $usada);
     }
 }

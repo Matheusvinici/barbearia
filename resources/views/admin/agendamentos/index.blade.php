@@ -98,6 +98,8 @@ foreach ($agendamentos as $a) {
         'vender_url' => ($slug ? route('tenant.admin.vendas.create', [$slug]) : route('admin.vendas.create')) . '?agendamento_id=' . $a->id,
         'whatsapp_url' => $wa,
         'cliente_id' => $a->cliente_id,
+        'total' => (float) ($a->total ?? 0),
+        'tem_plano' => (bool) ($pi && $pi->plano),
     ];
 }
 @endphp
@@ -472,7 +474,7 @@ foreach ($agendamentos as $a) {
                         <td data-label="Ações" onclick="event.stopPropagation()">
                             <div class="actions-cell">
                                 @if(in_array($agendamento->status, ['pendente', 'confirmado']))
-                                <button class="action-btn warning" data-action="{{ $realizarUrl }}" data-cliente-id="{{ $agendamento->cliente_id }}" onclick="event.stopPropagation();abrirModalRealizar(this, '{{ addslashes($agendamento->cliente->nome) }}', '{{ $horaFmt }}')">
+                                <button class="action-btn warning" data-action="{{ $realizarUrl }}" data-cliente-id="{{ $agendamento->cliente_id }}" data-total="{{ (float) ($agendamento->total ?? 0) }}" onclick="event.stopPropagation();abrirModalRealizar(this, '{{ addslashes($agendamento->cliente->nome) }}', '{{ $horaFmt }}')">
                                     <span class="action-label">✔ Realizar</span>
                                 </button>
                                 @endif
@@ -622,6 +624,29 @@ foreach ($agendamentos as $a) {
                 <div class="modal-body">
                     <p id="realizarInfo" class="mb-2"></p>
                     <div id="realizarPlanoInfo" class="alert alert-light border small" style="display:none"></div>
+                    <div class="mb-3 p-2 border rounded bg-light" id="realizarDescontoWrap">
+                        <div class="form-check">
+                            <input type="checkbox" name="desconto" value="1" id="realizarDesconto" class="form-check-input" onchange="var f=document.getElementById('realizarDescontoFields');if(f)f.style.display=this.checked?'':'none';atualizarDescontoFinal();">
+                            <label for="realizarDesconto" class="form-check-label fw-semibold">Aplicar desconto? (cliente sem plano)</label>
+                        </div>
+                        <div id="realizarDescontoFields" class="mt-2">
+                            <div class="row g-2">
+                                <div class="col-4">
+                                    <label class="form-label small mb-1">Valor total</label>
+                                    <input type="text" id="realizarValorServico" class="form-control form-control-sm" readonly>
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small mb-1">Desconto R$ (digite)</label>
+                                    <input type="number" step="0.01" min="0" name="valor_desconto" id="realizarValorDesconto" class="form-control form-control-sm" placeholder="0,00" value="0" oninput="atualizarDescontoFinal()">
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small mb-1 fw-bold">Vai p/ caixa</label>
+                                    <input type="text" id="realizarValorFinal" class="form-control form-control-sm fw-bold text-success" readonly>
+                                </div>
+                            </div>
+                            <small class="text-muted">Digite o desconto — o valor final é o que será lançado no Caixa/Financeiro.</small>
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Forma de Pagamento *</label>
                         <select name="forma_pagamento" id="realizarForma" class="form-control" required>
@@ -801,6 +826,7 @@ function realizarDoDetalhe() {
     const fakeBtn = document.createElement('button');
     fakeBtn.dataset.action = detalheAtual.realizar_url;
     fakeBtn.dataset.clienteId = detalheAtual.cliente_id;
+    fakeBtn.dataset.total = detalheAtual.total ?? 0;
     setTimeout(() => abrirModalRealizar(fakeBtn, detalheAtual.nome, detalheAtual.hora), 300);
 }
 
@@ -820,31 +846,82 @@ document.addEventListener('keydown', function(e) {
 })();
 (function initLista() { aplicaFiltros(); })();
 
-/* ---- Realizar (reaproveitado) ---- */
-let currentRealizarPlano = null;
+/* ---- Realizar (reaproveitado) + Desconto ---- */
+var currentRealizarPlano = null;
+var currentRealizarTotal = 0;
+function fmtMoeda(v){ var n = parseFloat(v || 0); if(isNaN(n)) n = 0; return 'R$ ' + n.toFixed(2).replace('.', ','); }
+function getEl(id){ return document.getElementById(id); }
+function atualizarDescontoFinal(){
+    var usarPlano = getEl('realizarUsarPlano') && getEl('realizarUsarPlano').checked;
+    var base = (currentRealizarPlano && usarPlano) ? parseFloat(currentRealizarPlano.valor_excedente || 0) : currentRealizarTotal;
+    if(isNaN(base)) base = 0;
+    var desc = parseFloat(getEl('realizarValorDesconto') ? getEl('realizarValorDesconto').value : 0);
+    if(isNaN(desc) || desc < 0) desc = 0;
+    if(desc > base) desc = base;
+    if(getEl('realizarValorServico')) getEl('realizarValorServico').value = fmtMoeda(base);
+    if(getEl('realizarValorFinal')) getEl('realizarValorFinal').value = fmtMoeda(Math.max(0, base - desc));
+}
+function toggleDescontoFields(cb){
+    var box = getEl('realizarDescontoFields');
+    if(box) box.style.display = (cb && cb.checked) ? '' : 'none';
+    if(!cb || !cb.checked){ if(getEl('realizarValorDesconto')) getEl('realizarValorDesconto').value = 0; }
+    atualizarDescontoFinal();
+}
 function abrirModalRealizar(btn, nome, hora) {
-    document.getElementById('realizarInfo').textContent = 'Realizar serviço de ' + nome + ' às ' + hora + '?';
-    document.getElementById('formRealizar').action = btn.dataset.action;
-    document.getElementById('realizarPlanoInfo').style.display='none';
-    document.getElementById('realizarPlanoInfo').innerHTML='';
-    document.getElementById('realizarUsarPlanoWrap').style.display='none';
-    document.getElementById('realizarUsarPlano').checked=false;
-    document.getElementById('realizarClientePlanoId').value='';
+    getEl('realizarInfo').textContent = 'Realizar serviço de ' + nome + ' às ' + hora + '?';
+    getEl('formRealizar').action = btn.dataset.action;
+    getEl('realizarPlanoInfo').style.display='none';
+    getEl('realizarPlanoInfo').innerHTML='';
+    getEl('realizarUsarPlanoWrap').style.display='none';
+    getEl('realizarUsarPlano').checked=false;
+    getEl('realizarClientePlanoId').value='';
+    // reset desconto (sempre visível no início; esconde só se plano cobrir tudo)
+    getEl('realizarDesconto').checked=false;
+    getEl('realizarDescontoFields').style.display='none';
+    getEl('realizarValorDesconto').value=0;
+    getEl('realizarDescontoWrap').style.display='';
     currentRealizarPlano = null;
-    const m = btn.dataset.action.match(/agendamentos\/(\d+)/);
-    const agendamentoId = m ? m[1] : null;
-    const tr = btn.closest?.('tr[data-status]');
+    currentRealizarTotal = 0;
+    try {
+        if(btn.dataset.total) currentRealizarTotal = parseFloat(btn.dataset.total) || 0;
+        var mm = (btn.dataset.action || '').match(/agendamentos\/(\d+)/);
+        if(!currentRealizarTotal && mm && window.AG_MAP && window.AG_MAP[mm[1]]) currentRealizarTotal = parseFloat(window.AG_MAP[mm[1]].total || 0) || 0;
+        if(!currentRealizarTotal && mm && window.agPlanosMap && window.agPlanosMap[mm[1]]) currentRealizarTotal = parseFloat(window.agPlanosMap[mm[1]].valor_total || 0) || 0;
+    } catch(e){}
+    atualizarDescontoFinal();
+    var m = (btn.dataset.action || '').match(/agendamentos\/(\d+)/);
+    var agendamentoId = m ? m[1] : null;
+    var tr = btn.closest ? btn.closest('tr[data-status]') : null;
+    var cid = (tr && tr.dataset && tr.dataset.clienteId) ? tr.dataset.clienteId : btn.dataset.clienteId;
+    // total do detalhe (quando vem do modal detalhes)
+    try { if(!currentRealizarTotal && window.detalheAtual && window.detalheAtual.total) { currentRealizarTotal = parseFloat(window.detalheAtual.total) || 0; atualizarDescontoFinal(); } } catch(e){}
     if (agendamentoId) {
-        const info = (window.agPlanosMap && window.agPlanosMap[agendamentoId]) ? window.agPlanosMap[agendamentoId] : null;
+        var info = (window.agPlanosMap && window.agPlanosMap[agendamentoId]) ? window.agPlanosMap[agendamentoId] : null;
         if (info && info.plano_id) { currentRealizarPlano = info; showRealizarPlano(info); }
-        else if (tr?.dataset?.clienteId || btn.dataset.clienteId) fetchClientePlano(tr?.dataset?.clienteId || btn.dataset.clienteId).then(showRealizarPlano);
+        else if (cid) { try { fetchClientePlano(cid).then(showRealizarPlano); } catch(e){ toggleDescontoPorPlano(null); } }
+        else { toggleDescontoPorPlano(null); }
+    } else { toggleDescontoPorPlano(null); }
+    if(window.bootstrap && bootstrap.Modal) new bootstrap.Modal(getEl('modalRealizar')).show();
+    else { getEl('modalRealizar').style.display='block'; getEl('modalRealizar').classList.add('show'); }
+}
+function toggleDescontoPorPlano(info){
+    // Desconto aparece ANTES da forma de pgto e só faz sentido p/ quem NÃO tem plano válido cobrindo tudo
+    const wrap = document.getElementById('realizarDescontoWrap');
+    const temPlanoValido = !!(info && info.plano_id && info.pago && !info.expirado && info.dentro);
+    if (temPlanoValido) {
+        wrap.style.display='none';
+        document.getElementById('realizarDesconto').checked=false;
+        document.getElementById('realizarDescontoFields').style.display='none';
+    } else {
+        wrap.style.display='';
     }
-    new bootstrap.Modal(document.getElementById('modalRealizar')).show();
+    atualizarDescontoFinal();
 }
 function showRealizarPlano(info){
     if (!info || !info.plano_id) {
         document.getElementById('realizarPlanoInfo').style.display='none';
         document.getElementById('realizarUsarPlanoWrap').style.display='none';
+        toggleDescontoPorPlano(null);
         return;
     }
     currentRealizarPlano = info;
@@ -883,9 +960,15 @@ function showRealizarPlano(info){
         document.getElementById('realizarUsarPlano').checked = true;
         document.getElementById('realizarForma').value = 'Plano';
     }
+    toggleDescontoPorPlano(info);
 }
-document.getElementById('realizarForma')?.addEventListener('change', function(){
-    if (this.value==='Plano' && currentRealizarPlano) document.getElementById('realizarUsarPlano').checked = true;
+document.addEventListener('DOMContentLoaded', function(){
+    if(getEl('realizarUsarPlano')) getEl('realizarUsarPlano').addEventListener('change', atualizarDescontoFinal);
+    if(getEl('realizarForma')) getEl('realizarForma').addEventListener('change', function(){
+        if (this.value==='Plano' && currentRealizarPlano && getEl('realizarUsarPlano')) getEl('realizarUsarPlano').checked = true;
+        if (this.value==='Plano') { if(getEl('realizarDesconto')) getEl('realizarDesconto').checked = false; if(getEl('realizarDescontoFields')) getEl('realizarDescontoFields').style.display='none'; }
+        atualizarDescontoFinal();
+    });
 });
 
 const themeToggle = document.getElementById('themeToggle');
