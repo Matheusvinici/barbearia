@@ -501,6 +501,8 @@ class AgendamentoController extends Controller
             'usar_plano' => 'boolean',
             'encaixe' => 'boolean',
             'cliente_plano_id' => 'nullable|exists:cliente_plano,id',
+            'desconto' => 'nullable|boolean',
+            'valor_desconto' => 'nullable|numeric|min:0',
             'observacoes' => 'nullable|string',
         ]);
 
@@ -534,17 +536,24 @@ class AgendamentoController extends Controller
             }
         }
 
+        $querDescontoUpd = $request->boolean('desconto');
+        $valorDescontoReqUpd = max(0, (float) ($data['valor_desconto'] ?? 0));
+
         $agendamento->update([
             'barbeiro_id' => $data['barbeiro_id'],
             'data' => $data['data'],
             'hora_inicio' => $horaInicio->format('H:i'),
             'hora_fim' => $horaFim->format('H:i'),
             'status' => $data['status'],
+            'total_original' => $totalValor,
+            // total final (com desconto) recalculado abaixo após resumo do plano
             'total' => $totalValor,
             'forma_pagamento' => $data['forma_pagamento'] ?? ($usarPlanoUpd ? 'Plano' : null),
             'usar_plano' => $usarPlanoUpd,
             'encaixe' => $request->boolean('encaixe'),
             'cliente_plano_id' => $usarPlanoUpd ? $clientePlanoIdUpd : null,
+            'desconto' => false,
+            'valor_desconto' => 0,
             'observacoes' => $data['observacoes'] ?? null,
         ]);
 
@@ -555,26 +564,87 @@ class AgendamentoController extends Controller
             ]);
         }
 
+        $agFresh = $agendamento->fresh()->load(['servicos', 'cliente', 'clientePlano.plano.quotas', 'clientePlano.usos']);
+        // Calcula o valor final com desconto (mesma regra do realizar)
+        $usarPlanoFresh = (bool) $agFresh->usar_plano;
+        $valorCobrarUpd = (float) $totalValor;
+        $descontoAplicadoUpd = false;
+        $valorDescontoFinalUpd = 0.0;
+        if ($usarPlanoFresh) {
+            $resumoUpd = $agFresh->resumo_plano;
+            if ($resumoUpd['tem_plano'] && !$resumoUpd['expirado'] && $resumoUpd['pago']) {
+                if ($resumoUpd['dentro']) {
+                    $valorCobrarUpd = 0;
+                } else {
+                    $base = (float) $resumoUpd['valor_excedente'];
+                    $valorDescontoFinalUpd = $querDescontoUpd ? min($valorDescontoReqUpd, $base) : 0;
+                    $descontoAplicadoUpd = $valorDescontoFinalUpd > 0;
+                    $valorCobrarUpd = max(0, $base - $valorDescontoFinalUpd);
+                }
+            } else {
+                $valorDescontoFinalUpd = $querDescontoUpd ? min($valorDescontoReqUpd, (float) $totalValor) : 0;
+                $descontoAplicadoUpd = $valorDescontoFinalUpd > 0;
+                $valorCobrarUpd = max(0, (float) $totalValor - $valorDescontoFinalUpd);
+            }
+        } else {
+            $valorDescontoFinalUpd = $querDescontoUpd ? min($valorDescontoReqUpd, (float) $totalValor) : 0;
+            $descontoAplicadoUpd = $valorDescontoFinalUpd > 0;
+            $valorCobrarUpd = max(0, (float) $totalValor - $valorDescontoFinalUpd);
+        }
+        // Se usa plano e está dentro da cota, o total do agendamento zera (já pago via mensalidade);
+        // senão o total passa a ser o valor cobrado (com desconto).
+        // Para plano com excedente, mantém a soma dos serviços no total e guarda o cobrado só no caixa.
+        if ($usarPlanoFresh) {
+            $resumoCheck = $agFresh->resumo_plano;
+            if ($resumoCheck['tem_plano'] && !$resumoCheck['expirado'] && $resumoCheck['pago'] && !$resumoCheck['dentro']) {
+                // excedente: total continua sendo a soma, desconto só abate o caixa
+                $agFresh->update(['total' => (float) $totalValor, 'total_original' => (float) $totalValor, 'desconto' => $descontoAplicadoUpd, 'valor_desconto' => $valorDescontoFinalUpd]);
+            } elseif ($resumoCheck['tem_plano'] && !$resumoCheck['expirado'] && $resumoCheck['pago'] && $resumoCheck['dentro']) {
+                $agFresh->update(['total' => 0, 'total_original' => (float) $totalValor, 'desconto' => false, 'valor_desconto' => 0]);
+                $valorCobrarUpd = 0;
+                $descontoAplicadoUpd = false;
+                $valorDescontoFinalUpd = 0;
+            } else {
+                $agFresh->update(['total' => $valorCobrarUpd, 'total_original' => (float) $totalValor, 'desconto' => $descontoAplicadoUpd, 'valor_desconto' => $valorDescontoFinalUpd]);
+            }
+        } else {
+            $agFresh->update(['total' => $valorCobrarUpd, 'total_original' => (float) $totalValor, 'desconto' => $descontoAplicadoUpd, 'valor_desconto' => $valorDescontoFinalUpd]);
+        }
+        $agFresh = $agFresh->fresh()->load(['servicos', 'cliente', 'clientePlano.plano.quotas', 'clientePlano.usos']);
+
         if ($data['status'] === 'realizado' && $oldStatus !== 'realizado') {
-            $agFresh = $agendamento->fresh()->load(['servicos', 'cliente', 'clientePlano.plano', 'clientePlano.usos']);
+            // virou realizado agora: lança no caixa + registra uso do plano
             $usarPlano = (bool) $agFresh->usar_plano;
             if ($usarPlano) {
                 $resumo = $agFresh->resumo_plano;
                 if ($resumo['tem_plano'] && !$resumo['expirado'] && $resumo['pago']) {
                     if (!$resumo['dentro'] && $resumo['valor_excedente'] > 0) {
-                        $this->registrarNoCaixa($agFresh, (float) $resumo['valor_excedente'], "Serviço realizado (excedente plano {$resumo['plano_nome']}) - {$agFresh->cliente->nome}");
+                        $final = max(0, (float) $resumo['valor_excedente'] - (float) ($agFresh->valor_desconto ?? 0));
+                        if ($final > 0) {
+                            $desc = "Serviço realizado (excedente plano {$resumo['plano_nome']}) - {$agFresh->cliente->nome}";
+                            if ($agFresh->desconto) $desc .= " (desconto R$ " . number_format((float) $agFresh->valor_desconto, 2, ',', '.') . ")";
+                            $this->registrarNoCaixa($agFresh, $final, $desc);
+                        }
                     } elseif ($resumo['dentro']) {
                         // não cobra
                     } else {
-                        $this->registrarNoCaixa($agFresh);
+                        $this->registrarNoCaixa($agFresh, null, $this->descricaoComDesconto($agFresh));
                     }
                 } else {
-                    $this->registrarNoCaixa($agFresh);
+                    $this->registrarNoCaixa($agFresh, null, $this->descricaoComDesconto($agFresh));
                 }
                 $this->registrarUsoPlano($agFresh);
             } else {
-                $this->registrarNoCaixa($agFresh);
+                $this->registrarNoCaixa($agFresh, null, $this->descricaoComDesconto($agFresh));
             }
+        } elseif ($data['status'] === 'realizado' && $oldStatus === 'realizado') {
+            // já era pago/realizado e foi editado: ajusta o caixa + ressincroniza uso do plano
+            $this->ressincronizarUsoPlano($agFresh);
+            $this->ajustarCaixaAgendamento($agFresh);
+        } elseif ($oldStatus === 'realizado' && $data['status'] !== 'realizado') {
+            // deixou de ser realizado: estorna caixa e libera cota
+            ClientePlanoUso::where('agendamento_id', $agFresh->id)->delete();
+            $this->estornarCaixaAgendamento($agFresh);
         }
 
         $route = $this->isTenantContext()
@@ -944,6 +1014,85 @@ class AgendamentoController extends Controller
             // Recarrega usos para o próximo serviço do mesmo agendamento respeitar o saldo
             $cp->load('usos');
         }
+    }
+
+    private function ressincronizarUsoPlano(Agendamento $ag): void
+    {
+        ClientePlanoUso::where('agendamento_id', $ag->id)->delete();
+        if ($ag->usar_plano) {
+            $this->registrarUsoPlano($ag->fresh()->load(['servicos', 'cliente', 'clientePlano.plano.quotas', 'clientePlano.usos']));
+        }
+    }
+
+    private function valorCobradoCaixa(Agendamento $ag): float
+    {
+        $ag->loadMissing(['servicos', 'clientePlano.plano.quotas', 'clientePlano.usos']);
+        if ($ag->usar_plano) {
+            $resumo = $ag->resumo_plano;
+            if ($resumo['tem_plano'] && !$resumo['expirado'] && $resumo['pago']) {
+                if ($resumo['dentro']) return 0.0;
+                return max(0, (float) $resumo['valor_excedente'] - (float) ($ag->valor_desconto ?? 0));
+            }
+            return max(0, (float) $ag->total - 0);
+        }
+        return max(0, (float) $ag->total);
+    }
+
+    private function ajustarCaixaAgendamento(Agendamento $ag): void
+    {
+        $novo = $this->valorCobradoCaixa($ag);
+        $mov = CaixaMovimentacao::where('origem_type', Agendamento::class)->where('origem_id', $ag->id)->first();
+        $dataStr = $ag->data instanceof Carbon ? $ag->data->format('Y-m-d') : Carbon::parse($ag->data)->format('Y-m-d');
+        if ($mov && $mov->caixa && $mov->caixa->data?->format('Y-m-d') !== $dataStr) {
+            // mudou de data: estorna do caixa antigo e lança no novo
+            $this->estornarCaixaAgendamento($ag, $mov);
+            $mov = null;
+        }
+        if ($novo <= 0) {
+            if ($mov) $this->estornarCaixaAgendamento($ag, $mov);
+            return;
+        }
+        if ($mov) {
+            $caixa = $mov->caixa;
+            $diff = $novo - (float) $mov->valor;
+            $desc = $this->descricaoComDesconto($ag);
+            if ($ag->usar_plano) {
+                $resumo = $ag->resumo_plano;
+                $desc = "Serviço realizado (excedente plano {$resumo['plano_nome']}) - {$ag->cliente->nome}";
+                if ($ag->desconto) $desc .= " (desconto R$ " . number_format((float) $ag->valor_desconto, 2, ',', '.') . ")";
+            }
+            $mov->update(['valor' => $novo, 'descricao' => $desc]);
+            if ($caixa && !$caixa->fechado && abs($diff) > 0.0001) {
+                $caixa->increment('total_entradas', $diff);
+                $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
+                $caixa->save();
+            }
+        } else {
+            $desc = $this->descricaoComDesconto($ag);
+            if ($ag->usar_plano) {
+                $resumo = $ag->resumo_plano;
+                if (($resumo['valor_excedente'] ?? 0) > 0) {
+                    $desc = "Serviço realizado (excedente plano {$resumo['plano_nome']}) - {$ag->cliente->nome}";
+                    if ($ag->desconto) $desc .= " (desconto R$ " . number_format((float) $ag->valor_desconto, 2, ',', '.') . ")";
+                    $this->registrarNoCaixa($ag, $novo, $desc);
+                    return;
+                }
+            }
+            $this->registrarNoCaixa($ag, $novo, $desc);
+        }
+    }
+
+    private function estornarCaixaAgendamento(Agendamento $ag, ?CaixaMovimentacao $mov = null): void
+    {
+        $mov ??= CaixaMovimentacao::where('origem_type', Agendamento::class)->where('origem_id', $ag->id)->first();
+        if (!$mov) return;
+        $caixa = $mov->caixa;
+        if ($caixa && !$caixa->fechado) {
+            $caixa->decrement('total_entradas', (float) $mov->valor);
+            $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
+            $caixa->save();
+        }
+        $mov->delete();
     }
 
     private function registrarNoCaixa(Agendamento $agendamento, ?float $valorOverride = null, ?string $descricaoOverride = null)
