@@ -25,6 +25,7 @@ class ClientePlano extends Model
         'observacoes',
         'cpf',
         'bonus_quotas',
+        'debito_transferido',
         'renovado_de_id',
     ];
 
@@ -42,6 +43,7 @@ class ClientePlano extends Model
             'pago_em' => 'datetime',
             'ativo' => 'boolean',
             'bonus_quotas' => 'array',
+            'debito_transferido' => 'decimal:2',
         ];
     }
 

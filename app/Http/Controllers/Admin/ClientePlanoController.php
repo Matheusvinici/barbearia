@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\TenantScoped;
+use App\Models\Agendamento;
 use App\Models\Barbearia;
 use App\Models\Caixa;
 use App\Models\CaixaMovimentacao;
@@ -132,6 +133,207 @@ class ClientePlanoController extends Controller
         ]);
     }
 
+    /**
+     * Ficha do vínculo: resumo, cadeia de renovações, dar baixa (pagar),
+     * realizar atendimento (usar cota / abater / pagar por fora),
+     * atendimentos e pagamentos registrados.
+     */
+    public function ficha(Request $request, ?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
+    {
+        abort_if(!$clientesPlano, 404);
+        $vinculo = $clientesPlano->load([
+            'cliente', 'plano.quotas.servico', 'usos.servico', 'usos.agendamento.barbeiro',
+            'renovadoDe.plano', 'renovacoes.plano',
+        ]);
+
+        if ($this->isTenantContext() && !in_array($vinculo->barbearia_id, $this->tenantIds())) {
+            abort(403);
+        }
+
+        $pagamentos = CaixaMovimentacao::with(['caixa', 'user'])
+            ->where('origem_type', ClientePlano::class)
+            ->where('origem_id', $vinculo->id)
+            ->orderByDesc('created_at')
+            ->get();
+        $totalRegistrado = (float) $pagamentos->sum('valor');
+
+        // Cadeia de renovações: anteriores (mais antigo -> atual) + posteriores
+        $anteriores = collect();
+        $cursor = $vinculo->renovadoDe;
+        $guard = 0;
+        while ($cursor && $guard < 20) {
+            $cursor->loadMissing(['plano.quotas.servico', 'usos']);
+            $anteriores->prepend($cursor);
+            $cursor = ClientePlano::with(['plano.quotas.servico', 'usos'])->find($cursor->renovado_de_id);
+            $guard++;
+        }
+        $posteriores = ClientePlano::with(['plano.quotas.servico', 'usos'])
+            ->where('renovado_de_id', $vinculo->id)
+            ->orderBy('id')
+            ->get();
+
+        // Atendimentos vinculados a este plano
+        $atendimentos = \App\Models\Agendamento::with(['servicos', 'barbeiro', 'planoUso'])
+            ->where('cliente_plano_id', $vinculo->id)
+            ->orderBy('data')
+            ->orderBy('hora_inicio')
+            ->get();
+
+        // Pendentes do cliente para lançar a partir da ficha: já vinculados + sem plano
+        $pendentes = \App\Models\Agendamento::with(['servicos', 'barbeiro', 'clientePlano'])
+            ->where('cliente_id', $vinculo->cliente_id)
+            ->whereIn('status', ['pendente', 'confirmado'])
+            ->where(function ($q) use ($vinculo) {
+                $q->where('cliente_plano_id', $vinculo->id)->orWhereNull('cliente_plano_id');
+            })
+            ->orderBy('data')
+            ->orderBy('hora_inicio')
+            ->get();
+        $agendamentoSelecionadoId = (int) ($request->get('agendamento_id') ?? 0);
+
+        $valorSessaoSugerido = '';
+        if ($agendamentoSelecionadoId > 0) {
+            $sel = $pendentes->firstWhere('id', $agendamentoSelecionadoId);
+            if ($sel) {
+                $totalSel = (float) ($sel->total ?? 0);
+                if ($totalSel <= 0) {
+                    $totalSel = (float) $sel->servicos->sum(fn ($s) => (float) ($s->pivot->preco_praticado ?? $s->preco ?? 0));
+                }
+                if ($totalSel > 0) {
+                    $valorSessaoSugerido = number_format($totalSel, 2, '.', '');
+                }
+            }
+        }
+
+        return view('admin.clientes-planos.ficha', compact(
+            'vinculo', 'pagamentos', 'totalRegistrado', 'anteriores', 'posteriores',
+            'atendimentos', 'pendentes', 'agendamentoSelecionadoId', 'valorSessaoSugerido'
+        ));
+    }
+
+    /**
+     * Realiza um atendimento a partir da ficha do plano.
+     *  - usar cota (dentro da cota = sem cobrança)
+     *  - usar cota + valor recebido (abate o débito do plano e entra no Caixa)
+     *  - pagar por fora (não usa cota, cobra o total no Caixa)
+     */
+    public function realizarAtendimento(Request $request, ?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
+    {
+        abort_if(!$clientesPlano, 404);
+        $vinculo = $clientesPlano->load(['cliente', 'plano.quotas', 'usos']);
+
+        if ($this->isTenantContext() && !in_array($vinculo->barbearia_id, $this->tenantIds())) {
+            abort(403);
+        }
+
+        $data = $request->validate([
+            'agendamento_id' => 'required|exists:agendamentos,id',
+            'usar_cota' => 'nullable|boolean',
+            'valor_pago' => 'nullable|numeric|min:0',
+            'forma_pagamento' => 'nullable|string|max:50',
+        ]);
+
+        $ag = \App\Models\Agendamento::with(['servicos', 'cliente'])->findOrFail($data['agendamento_id']);
+
+        if ((int) $ag->cliente_id !== (int) $vinculo->cliente_id) {
+            return back()->withErrors(['agendamento_id' => 'Este agendamento é de outro cliente.'])->withInput();
+        }
+        if (!in_array($ag->status, ['pendente', 'confirmado'])) {
+            return back()->withErrors(['agendamento_id' => 'Agendamento não pode ser realizado (status: ' . $ag->status . ').'])->withInput();
+        }
+
+        $usarCota = $request->boolean('usar_cota', true);
+        $valorPago = max(0, (float) ($data['valor_pago'] ?? 0));
+        $forma = trim((string) ($data['forma_pagamento'] ?? ''));
+
+        $routeArgs = $this->isTenantContext() ? [$this->getTenant()->slug, $vinculo->id] : [$vinculo->id];
+        $fichaRoute = $this->isTenantContext()
+            ? route('tenant.admin.clientes-planos.ficha', $routeArgs)
+            : route('admin.clientes-planos.ficha', $routeArgs);
+
+        if ($usarCota) {
+            $ag->update([
+                'cliente_plano_id' => $vinculo->id,
+                'usar_plano' => true,
+                'status' => 'realizado',
+                'forma_pagamento' => $valorPago > 0 ? ($forma !== '' ? $forma . ' + Plano' : 'Plano (com pagamento)') : 'Plano',
+            ]);
+
+            // Consome 1 cota por serviço dentro da cota (evita duplicidade)
+            $vinculo->loadMissing(['plano.quotas', 'usos']);
+            $ag->load(['servicos']);
+            foreach ($ag->servicos as $servico) {
+                if (!$vinculo->isServicoDentroDaCota($servico->id)) continue;
+                if (ClientePlanoUso::where('agendamento_id', $ag->id)->where('servico_id', $servico->id)->exists()) continue;
+                ClientePlanoUso::create([
+                    'cliente_plano_id' => $vinculo->id,
+                    'agendamento_id' => $ag->id,
+                    'servico_id' => $servico->id,
+                    'usado_em' => now(),
+                ]);
+                $vinculo->load('usos');
+            }
+
+            $msgPartes = ['Atendimento realizado usando a cota do plano #' . $vinculo->id . '.'];
+
+            // Excedente (serviço fora da cota) cobra no Caixa automaticamente
+            $agFresh = $ag->fresh()->load(['servicos', 'cliente', 'clientePlano.plano', 'clientePlano.usos']);
+            $resumo = $agFresh->resumo_plano;
+            if (($resumo['tem_plano'] ?? false) && !($resumo['expirado'] ?? true) && ($resumo['pago'] ?? false)) {
+                $excedente = (float) ($resumo['valor_excedente'] ?? 0);
+                if ($excedente > 0.009) {
+                    $this->registrarAtendimentoNoCaixa($agFresh, $excedente, "Serviço realizado (excedente plano #{$vinculo->id}) - {$agFresh->cliente->nome}");
+                    $msgPartes[] = 'Excedente de R$ ' . number_format($excedente, 2, ',', '.') . ' lançado no caixa.';
+                } else {
+                    $msgPartes[] = 'Dentro da cota — sem cobrança do atendimento.';
+                }
+            } else {
+                $this->registrarAtendimentoNoCaixa($agFresh, (float) $agFresh->total, "Serviço realizado (plano #{$vinculo->id} inválido) - {$agFresh->cliente->nome}");
+                $msgPartes[] = 'Atenção: plano vencido ou não pago — total cobrado no caixa.';
+            }
+
+            // Valor recebido abate o débito do plano e entra no Caixa
+            if ($valorPago > 0) {
+                $vinculo = $vinculo->fresh()->load(['cliente', 'plano']);
+                $totalContratado = (float) ($vinculo->valor_total ?? $vinculo->plano?->valor ?? 0);
+                $pendente = max(0, $totalContratado - (float) $vinculo->valor_pago);
+                $abate = min($valorPago, $pendente > 0.009 ? $pendente : $valorPago);
+                if ($abate > 0) {
+                    $vinculo->valor_pago = round((float) $vinculo->valor_pago + $abate, 2);
+                    if ($forma !== '') {
+                        $vinculo->forma_pagamento = $forma;
+                    }
+                    if ($totalContratado > 0 && (float) $vinculo->valor_pago >= $totalContratado - 0.009) {
+                        $vinculo->pago = true;
+                        $vinculo->pago_em = $vinculo->pago_em ?? now();
+                    }
+                    $vinculo->save();
+                    $this->registrarPagamentoNoCaixa($vinculo, $abate, "Plano {$vinculo->plano->nome} - {$vinculo->cliente->nome} (recebido na sessão " . now()->format('d/m/Y') . ($forma !== '' ? " - {$forma}" : '') . ')', now()->format('Y-m-d'));
+                    $msgPartes[] = 'Pagamento de R$ ' . number_format($abate, 2, ',', '.') . ' abatido do plano.';
+                }
+            }
+
+            return redirect()->to($fichaRoute)->with('success', implode(' ', $msgPartes));
+        }
+
+        // Pagar por fora: não usa cota, cobra total no caixa
+        if ($forma === '') {
+            return back()->withErrors(['forma_pagamento' => 'Informe a forma de pagamento para pagar por fora.'])->withInput();
+        }
+        $ag->update([
+            'status' => 'realizado',
+            'usar_plano' => false,
+            'cliente_plano_id' => ((int) $ag->cliente_plano_id === (int) $vinculo->id) ? null : $ag->cliente_plano_id,
+            'forma_pagamento' => $forma,
+        ]);
+        ClientePlanoUso::where('agendamento_id', $ag->id)->where('cliente_plano_id', $vinculo->id)->delete();
+
+        $agFresh = $ag->fresh()->load(['servicos', 'cliente']);
+        $this->registrarAtendimentoNoCaixa($agFresh, (float) $agFresh->total, "Serviço realizado (por fora, sem cota plano #{$vinculo->id}) - {$agFresh->cliente->nome}");
+
+        return redirect()->to($fichaRoute)->with('success', 'Atendimento realizado pagando por fora (sem usar cota). Total de R$ ' . number_format((float) $agFresh->total, 2, ',', '.') . " lançado no caixa ({$forma}).");
+    }
+
     public function store(Request $request)
     {
         $data = $request->validate([
@@ -161,10 +363,18 @@ class ClientePlanoController extends Controller
         if (empty($data['valor_total'])) {
             $data['valor_total'] = $data['valor_pago'] ?? $planoRef?->valor ?? 0;
         }
+        // Sem marcar pago, não há recebimento: ignora valor pré-preenchido que cobriria o total
+        // (parcial digitada é mantida; a baixa é feita em Pagar/Receber com entrada no Caixa)
+        if (!$data['pago'] && (float) ($data['valor_total'] ?? 0) > 0 && (float) ($data['valor_pago'] ?? 0) >= (float) $data['valor_total'] - 0.009) {
+            $data['valor_pago'] = 0;
+        }
         if ($data['pago']) {
             $data['pago_em'] = now();
             if (empty($data['valor_pago'])) {
                 $data['valor_pago'] = $data['valor_total'] ?? $planoRef?->valor ?? 0;
+            }
+            if ((float) ($data['valor_total'] ?? 0) > 0 && (float) ($data['valor_pago'] ?? 0) > (float) $data['valor_total'] + 0.009) {
+                return back()->withErrors(['valor_pago' => 'O valor pago (R$ ' . number_format((float) $data['valor_pago'], 2, ',', '.') . ') é maior que o total contratado (R$ ' . number_format((float) $data['valor_total'], 2, ',', '.') . '). Não é permitido pagar a mais.'])->withInput();
             }
         }
         if (!empty($data['vencimento']) && empty($data['data_fim'])) {
@@ -224,6 +434,10 @@ class ClientePlanoController extends Controller
         } else {
             $data['pago_em'] = null;
         }
+        $totalRefUpd = (float) ($data['valor_total'] ?? $clientesPlano->valor_total ?? Plano::find($data['plano_id'])?->valor ?? 0);
+        if ($totalRefUpd > 0 && (float) ($data['valor_pago'] ?? 0) > $totalRefUpd + 0.009) {
+            return back()->withErrors(['valor_pago' => 'O valor pago (R$ ' . number_format((float) $data['valor_pago'], 2, ',', '.') . ') é maior que o total contratado (R$ ' . number_format($totalRefUpd, 2, ',', '.') . '). Não é permitido pagar a mais.'])->withInput();
+        }
         if (!empty($data['vencimento']) && empty($data['data_fim'])) {
             $data['data_fim'] = $data['vencimento'];
         } elseif (!empty($data['data_fim']) && empty($data['vencimento'])) {
@@ -266,11 +480,19 @@ class ClientePlanoController extends Controller
             'forma_pagamento' => 'nullable|string|max:50',
             'pago' => 'boolean',
             'somar_cotas' => 'boolean',
+            'transferir_debito' => 'boolean',
             'observacoes' => 'nullable|string',
         ]);
 
         $planoId = $data['plano_id'] ?? $clientesPlano->plano_id;
         $plano = Plano::find($planoId);
+
+        // Débito do vínculo anterior que pode ser transferido para a renovação (igual fisio)
+        $totalAnterior = (float) ($clientesPlano->valor_total ?? $clientesPlano->plano?->valor ?? 0);
+        $debitoAnterior = max(0, $totalAnterior - (float) ($clientesPlano->valor_pago ?? 0));
+        $transferirDeb = $request->boolean('transferir_debito', true) && $debitoAnterior > 0.009;
+        $debitoTransf = $transferirDeb ? round($debitoAnterior, 2) : 0;
+        $precoNovo = max(0, (float) ($plano?->valor ?? 0) + $debitoTransf);
 
         // Data início: informada > dia seguinte ao vencimento anterior (se futuro) > hoje
         $validadeAnterior = $clientesPlano->vencimento ?? $clientesPlano->data_fim;
@@ -297,7 +519,14 @@ class ClientePlanoController extends Controller
         $pago = $request->boolean('pago', false);
         $valorPago = $data['valor_pago'] ?? null;
         if ($pago && ($valorPago === null || $valorPago === '')) {
-            $valorPago = $plano?->valor ?? $clientesPlano->valor_pago ?? 0;
+            $valorPago = $precoNovo > 0 ? $precoNovo : ($plano?->valor ?? $clientesPlano->valor_pago ?? 0);
+        }
+        if ($pago && $precoNovo > 0 && (float) ($valorPago ?? 0) > $precoNovo + 0.009) {
+            return back()->withErrors(['valor_pago' => 'O valor pago (R$ ' . number_format((float) $valorPago, 2, ',', '.') . ') é maior que o novo total (R$ ' . number_format($precoNovo, 2, ',', '.') . '). Não é permitido pagar a mais.'])->withInput();
+        }
+        // Sem marcar pago, ignora valor pré-preenchido que cobriria o total (não houve recebimento)
+        if (!$pago && $precoNovo > 0 && (float) ($valorPago ?? 0) >= $precoNovo - 0.009) {
+            $valorPago = 0;
         }
 
         // Soma de cotas restantes: carrega saldo do vínculo atual por serviço
@@ -314,6 +543,12 @@ class ClientePlanoController extends Controller
         // Encerra o vínculo anterior (mantém histórico + usos + agendamentos)
         $clientesPlano->update(['ativo' => false]);
 
+        $obsAuto = trim((string) ($data['observacoes'] ?? ''));
+        if ($debitoTransf > 0) {
+            $notaDeb = "Renovação do vínculo #{$clientesPlano->id}: +R$ " . number_format($debitoTransf, 2, ',', '.') . ' de débito anterior.';
+            $obsAuto = trim($obsAuto . ' [' . $notaDeb . ']');
+        }
+
         $novo = ClientePlano::create([
             'barbearia_id' => $clientesPlano->barbearia_id,
             'cliente_id' => $clientesPlano->cliente_id,
@@ -321,15 +556,16 @@ class ClientePlanoController extends Controller
             'data_inicio' => $dataInicio->format('Y-m-d'),
             'data_fim' => $vencimento->format('Y-m-d'),
             'vencimento' => $vencimento->format('Y-m-d'),
-            'valor_total' => $plano?->valor ?? $clientesPlano->valor_total ?? $clientesPlano->plano?->valor ?? 0,
+            'valor_total' => $precoNovo,
             'valor_pago' => $valorPago,
             'forma_pagamento' => $data['forma_pagamento'] ?? $clientesPlano->forma_pagamento,
             'pago' => $pago,
             'pago_em' => $pago ? now() : null,
             'ativo' => true,
             'cpf' => $clientesPlano->cpf,
-            'observacoes' => $data['observacoes'] ?? null,
+            'observacoes' => $obsAuto ?: null,
             'bonus_quotas' => !empty($bonus) ? $bonus : null,
+            'debito_transferido' => $debitoTransf > 0 ? $debitoTransf : 0,
             'renovado_de_id' => $clientesPlano->id,
         ]);
 
@@ -345,8 +581,11 @@ class ClientePlanoController extends Controller
         $msgBonus = !empty($bonus)
             ? ' Cotas restantes somadas: ' . collect($bonus)->map(fn($q, $sid) => "{$q}x serv#{$sid}")->implode(', ') . '.'
             : '';
+        $msgDebito = $debitoTransf > 0
+            ? ' Débito anterior de R$ ' . number_format($debitoTransf, 2, ',', '.') . " transferido — novo total R$ " . number_format($precoNovo, 2, ',', '.') . '.'
+            : '';
 
-        return redirect()->to($route)->with('success', "Plano renovado para {$novo->cliente->nome}! Novo período: {$dataInicio->format('d/m/Y')} a {$vencimento->format('d/m/Y')}.{$msgBonus}");
+        return redirect()->to($route)->with('success', "Plano renovado para {$novo->cliente->nome}! Novo período: {$dataInicio->format('d/m/Y')} a {$vencimento->format('d/m/Y')}.{$msgBonus}{$msgDebito}");
     }
 
     public function destroy(?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
@@ -449,6 +688,52 @@ class ClientePlanoController extends Controller
     }
 
     /**
+     * Lança atendimento no Caixa com origem no agendamento.
+     */
+    private function registrarAtendimentoNoCaixa(Agendamento $ag, float $valor, string $descricao): void
+    {
+        $valor = round($valor, 2);
+        if ($valor <= 0) return;
+        $ag->loadMissing(['cliente']);
+        $barbeariaId = $ag->barbearia_id ?? $ag->cliente?->barbearia_id ?? $this->tenantId();
+        $dataStr = $ag->data instanceof Carbon ? $ag->data->format('Y-m-d') : Carbon::parse($ag->data)->format('Y-m-d');
+
+        $caixa = Caixa::whereDate('data', $dataStr);
+        if ($barbeariaId) {
+            $caixa->where('barbearia_id', $barbeariaId);
+        } elseif ($this->isTenantContext()) {
+            $caixa->where('barbearia_id', $this->tenantId());
+        }
+        $caixa = $caixa->first();
+
+        if (!$caixa) {
+            $caixa = Caixa::create([
+                'barbearia_id' => $barbeariaId,
+                'data' => $dataStr,
+                'saldo_inicial' => 0,
+                'user_id_abertura' => Auth::guard('web')->id(),
+            ]);
+        }
+
+        if (!$caixa->fechado) {
+            $caixa->increment('total_entradas', $valor);
+            $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
+            $caixa->save();
+        }
+
+        CaixaMovimentacao::create([
+            'barbearia_id' => $caixa->barbearia_id,
+            'caixa_id' => $caixa->id,
+            'tipo' => 'entrada',
+            'valor' => $valor,
+            'descricao' => $descricao,
+            'origem_type' => Agendamento::class,
+            'origem_id' => $ag->id,
+            'user_id' => Auth::guard('web')->id(),
+        ]);
+    }
+
+    /**
      * Registra pagamento (total ou parcial) do plano no Caixa.
      * Sem $valor: lança o valor_pago do vínculo (fluxo vincular/atualizar).
      * Com $valor: lança apenas esse valor (pagamento parcial / abate na sessão).
@@ -504,12 +789,40 @@ class ClientePlanoController extends Controller
     {
         abort_if(!$clientesPlano, 404);
         $data = $request->validate([
-            'valor' => 'required|numeric|min:0.01',
+            'valor' => 'nullable|numeric|min:0',
             'forma_pagamento' => 'nullable|string|max:50',
+            'confirmar' => 'boolean',
         ]);
 
         $clientesPlano->load(['cliente', 'plano']);
         $totalContratado = (float) ($clientesPlano->valor_total ?? $clientesPlano->plano?->valor ?? 0);
+        $pendenteAntes = max(0, $totalContratado - (float) $clientesPlano->valor_pago);
+
+        // Confirmar recebimento: valor já registrado, só faltava dar baixa.
+        // Lança no caixa apenas o que ainda não foi lançado (evita duplicar).
+        if ($request->boolean('confirmar') && !$clientesPlano->pago && $pendenteAntes <= 0.009 && (float) $clientesPlano->valor_pago > 0) {
+            $registrado = (float) CaixaMovimentacao::where('origem_type', ClientePlano::class)->where('origem_id', $clientesPlano->id)->sum('valor');
+            $aLancar = max(0, round((float) $clientesPlano->valor_pago - $registrado, 2));
+            $clientesPlano->pago = true;
+            $clientesPlano->pago_em = $clientesPlano->pago_em ?? now();
+            $clientesPlano->save();
+            if ($aLancar > 0) {
+                $this->registrarPagamentoNoCaixa($clientesPlano, $aLancar, null, Carbon::now()->format('Y-m-d'));
+            }
+            $route = $this->isTenantContext()
+                ? route('tenant.admin.clientes-planos.index', $this->getTenant()->slug)
+                : route('admin.clientes-planos.index');
+            $msgExtra = $aLancar > 0 ? " R$ " . number_format($aLancar, 2, ',', '.') . " lançado no Caixa." : " (valor já constava no Caixa).";
+            return redirect()->to($route)->with('success', "Recebimento de R$ " . number_format((float) $clientesPlano->valor_pago, 2, ',', '.') . " confirmado para {$clientesPlano->cliente->nome}." . $msgExtra);
+        }
+
+        $request->validate(['valor' => 'required|numeric|min:0.01']);
+        if ((float) $data['valor'] > $pendenteAntes + 0.009) {
+            $msg = $pendenteAntes > 0.009
+                ? 'O valor (R$ ' . number_format((float) $data['valor'], 2, ',', '.') . ') é maior que o débito restante (R$ ' . number_format($pendenteAntes, 2, ',', '.') . '). Não é permitido pagar a mais.'
+                : 'Este plano já está quitado. Não é permitido pagar a mais.';
+            return back()->withErrors(['valor' => $msg])->withInput();
+        }
         $novoPago = round((float) $clientesPlano->valor_pago + (float) $data['valor'], 2);
 
         $clientesPlano->valor_pago = $novoPago;

@@ -118,9 +118,8 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                         elseif ($dias !== null && $dias <= 7) $badgeVal = '<span class="badge bg-warning text-dark">'.$dias.'d p/ vencer ('.$validade->format('d/m/Y').')</span>';
                         else $badgeVal = '<span class="badge bg-success">Até '.$validade->format('d/m/Y').'</span>';
                     } else $badgeVal = '<span class="badge bg-secondary">Sem validade</span>';
-                    $editRoute = $slug ? route('tenant.admin.clientes-planos.edit', [$slug, $v]) : route('admin.clientes-planos.edit', $v);
                     $renewRoute = $slug ? route('tenant.admin.clientes-planos.renew', [$slug, $v]) : route('admin.clientes-planos.renew', $v);
-                    $histRoute = $slug ? route('tenant.admin.clientes-planos.historico', [$slug, $v->cliente_id]) : route('admin.clientes-planos.historico', $v->cliente_id);
+                    $fichaRoute = $slug ? route('tenant.admin.clientes-planos.ficha', [$slug, $v]) : route('admin.clientes-planos.ficha', $v);
                     $validadeStr = ($v->vencimento ?? $v->data_fim)?->format('Y-m-d') ?? '';
                     $inicioStr = $v->data_inicio?->format('Y-m-d') ?? '';
                     $saldo = $v->saldo;
@@ -137,6 +136,7 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                     <td>
                         <strong>{{ $v->plano->nome }}</strong><br>
                         <small class="text-muted">R$ {{ number_format($v->plano->valor, 2, ',', '.') }} @if($v->valor_pago) · pago R$ {{ number_format($v->valor_pago, 2, ',', '.') }} @endif</small>
+                        @if((float)($v->debito_transferido ?? 0) > 0)<br><small class="badge bg-warning text-dark">+R$ {{ number_format((float)$v->debito_transferido, 2, ',', '.') }} débito anterior</small>@endif
                         @if($v->forma_pagamento) <br><small class="badge bg-light text-dark border">{{ $v->forma_pagamento }}</small> @endif
                     </td>
                     <td>
@@ -182,29 +182,41 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                         <br><small class="text-muted">R$ {{ number_format($pagoValor, 2, ',', '.') }}/R$ {{ number_format($contratado, 2, ',', '.') }}</small>
                         @if($falta > 0.009)
                             <br><strong class="text-danger" style="font-size:12px">Falta R$ {{ number_format($falta, 2, ',', '.') }}</strong>
-                            <div class="pagar-btns">
-                                <button type="button" class="btn btn-sm btn-success btn-pagar"
-                                    title="Receber valor (parcial ou total — cada pagamento entra no Caixa)"
-                                    data-cliente="{{ $v->cliente->nome }}"
-                                    data-plano="{{ $v->plano->nome }}"
-                                    data-total="{{ $contratado }}"
-                                    data-pago="{{ $pagoValor }}"
-                                    data-falta="{{ $falta }}"
-                                    data-pagar-url="{{ $pagarRoute }}">
-                                    <i class="fas fa-hand-holding-usd"></i> Receber
-                                </button>
-                                <form action="{{ $pagarRoute }}" method="POST" class="d-inline" onsubmit="return confirmarQuitacao(this, '{{ addslashes($v->cliente->nome) }}', '{{ number_format($falta, 2, ',', '.') }}')">
-                                    @csrf
-                                    <input type="hidden" name="valor" value="{{ number_format($falta, 2, '.', '') }}">
-                                    <input type="hidden" name="forma_pagamento" value="{{ $v->forma_pagamento ?: 'Dinheiro' }}">
-                                    <button type="submit" class="btn btn-sm btn-outline-success" title="Quitar tudo de uma vez (R$ {{ number_format($falta, 2, ',', '.') }})">
-                                        <i class="fas fa-check"></i> Quitar
-                                    </button>
-                                </form>
-                            </div>
+                        @elseif(!$v->pago && $pagoValor > 0.009)
+                            <br><strong class="text-warning" style="font-size:12px">Aguardando confirmação</strong>
                         @else
                             @if($v->pago_em)<br><small class="text-muted">{{ $v->pago_em->format('d/m/Y H:i') }}</small>@endif
                         @endif
+                        <div class="pagar-btns">
+                            <button type="button" class="btn btn-sm btn-success btn-pagar"
+                                title="Receber valor (parcial ou total — cada pagamento entra no Caixa)"
+                                data-cliente="{{ $v->cliente->nome }}"
+                                data-plano="{{ $v->plano->nome }}"
+                                data-total="{{ $contratado }}"
+                                data-pago="{{ $pagoValor }}"
+                                data-falta="{{ $falta }}"
+                                data-pagar-url="{{ $pagarRoute }}">
+                                <i class="fas fa-hand-holding-usd"></i> Receber
+                            </button>
+                            @if($falta > 0.009)
+                            <form action="{{ $pagarRoute }}" method="POST" class="d-inline" onsubmit="return confirmarQuitacao(this, '{{ addslashes($v->cliente->nome) }}', '{{ number_format($falta, 2, ',', '.') }}')">
+                                @csrf
+                                <input type="hidden" name="valor" value="{{ number_format($falta, 2, '.', '') }}">
+                                <input type="hidden" name="forma_pagamento" value="{{ $v->forma_pagamento ?: 'Dinheiro' }}">
+                                <button type="submit" class="btn btn-sm btn-outline-success" title="Quitar tudo de uma vez (R$ {{ number_format($falta, 2, ',', '.') }})">
+                                    <i class="fas fa-check"></i> Quitar
+                                </button>
+                            </form>
+                            @elseif(!$v->pago && $pagoValor > 0.009)
+                            <form action="{{ $pagarRoute }}" method="POST" class="d-inline" onsubmit="return confirmarRecebimento(this, '{{ addslashes($v->cliente->nome) }}', '{{ number_format($pagoValor, 2, ',', '.') }}')">
+                                @csrf
+                                <input type="hidden" name="confirmar" value="1">
+                                <button type="submit" class="btn btn-sm btn-outline-primary" title="Confirmar recebimento de R$ {{ number_format($pagoValor, 2, ',', '.') }} (lança no Caixa e marca como pago)">
+                                    <i class="fas fa-check-double"></i> Confirmar R$
+                                </button>
+                            </form>
+                            @endif
+                        </div>
                         @if($v->forma_pagamento)<br><small class="badge bg-light text-dark border mt-1">{{ $v->forma_pagamento }}</small>@endif
                         @if($v->caixaMovimentacoes->count())
                             <br><small class="text-success"><i class="fas fa-cash-register"></i> Caixa {{ $v->caixaMovimentacoes->first()->caixa?->data?->format('d/m/Y') ?? '' }} · #{{ $v->caixaMovimentacoes->first()->caixa_id }}</small>
@@ -224,19 +236,16 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                                 data-validade="{{ $validadeStr }}"
                                 data-inicio="{{ $inicioStr }}"
                                 data-valor="{{ (float)($v->plano->valor ?? 0) }}"
+                                data-debito="{{ number_format(max(0, (float)(($v->valor_total ?? $v->plano->valor) ?? 0) - (float)($v->valor_pago ?? 0)), 2, '.', '') }}"
                                 data-forma="{{ $v->forma_pagamento ?? '' }}"
                                 data-renew-url="{{ $renewRoute }}"
-                                data-historico-url="{{ $histRoute }}"
                                 data-restantes='@json($saldo->mapWithKeys(fn($s) => [$s["servico_id"] => ["nome" => $v->plano->quotas->where("servico_id", $s["servico_id"])->first()?->servico->nome ?? ("Serv#".$s["servico_id"]), "restante" => $s["restante"]]]))'>
                                 <i class="fas fa-sync-alt"></i> Renovar
                             </button>
-                            <button type="button" class="btn btn-sm btn-info btn-historico"
-                                title="Ver histórico: atual + anteriores, cotas, agendamentos e caixa"
-                                data-cliente="{{ $v->cliente->nome }}"
-                                data-historico-url="{{ $histRoute }}">
+                            <a href="{{ $fichaRoute }}" class="btn btn-sm btn-info"
+                                title="Abrir ficha: resumo, cadeia de renovações, dar baixa, realizar atendimento, atendimentos e pagamentos">
                                 <i class="fas fa-history"></i> Histórico
-                            </button>
-                            <a href="{{ $editRoute }}" class="btn btn-sm btn-warning" title="Editar"><i class="fas fa-edit"></i></a>
+                            </a>
                         </div>
                     </td>
                 </tr>
@@ -278,6 +287,14 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                         </div>
                         <div id="renovarRestantes" class="mt-2"></div>
                     </div>
+                    <div class="alert alert-danger small mb-3" id="renovarDebitoBox" style="display:none">
+                        <div class="form-check">
+                            <input type="checkbox" name="transferir_debito" value="1" id="renovarDebito" class="form-check-input" checked onchange="atualizarNovoTotal()">
+                            <label for="renovarDebito" class="form-check-label fw-bold">Transferir débito anterior (<span id="renovarDebitoValor"></span>) para o novo vínculo</label>
+                        </div>
+                        <small class="text-muted">O débito soma ao preço do plano — é o <strong>novo valor a ser pago</strong>.</small>
+                    </div>
+                    <div class="alert alert-success small mb-3">Novo total a pagar: <strong id="renovarNovoTotal">—</strong></div>
                     <div class="row">
                         <div class="col-6 mb-3">
                             <label class="form-label">Novo início *</label>
@@ -371,24 +388,6 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
     </div>
 </div>
 
-{{-- Modal Histórico do Cliente --}}
-<div class="modal fade" id="modalHistorico" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header bg-info">
-                <h5 class="modal-title"><i class="fas fa-history"></i> Histórico — <span id="histClienteNome"></span></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
-            </div>
-            <div class="modal-body" id="histBody">
-                <div class="text-center text-muted py-4">Carregando...</div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Fechar</button>
-            </div>
-        </div>
-    </div>
-</div>
-
 @push('styles')
 <style>
 .pagar-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
@@ -416,6 +415,19 @@ function confirmarQuitacao(form, nome, valor) {
         confirmButtonColor: '#198754',
         cancelButtonText: 'Voltar',
         confirmButtonText: 'Sim, quitar'
+    }).then((r) => { if (r.isConfirmed) form.submit(); });
+    return false;
+}
+function confirmarRecebimento(form, nome, valor) {
+    if (typeof Swal === 'undefined') return confirm('Confirmar recebimento de R$ ' + valor + ' de ' + nome + '? (lança no Caixa)');
+    Swal.fire({
+        title: 'Confirmar recebimento?',
+        html: 'O valor de <strong>R$ ' + valor + '</strong> de <strong>' + nome + '</strong> já está registrado como pago.<br><small class="text-muted">Ao confirmar, entra no Caixa agora e o vínculo passa a Pago.</small>',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#0d6efd',
+        cancelButtonText: 'Voltar',
+        confirmButtonText: 'Sim, confirmar'
     }).then((r) => { if (r.isConfirmed) form.submit(); });
     return false;
 }
@@ -486,6 +498,21 @@ function mostrarModalRenovar(){
         el.style.display = 'block'; el.classList.add('show');
     }
 }
+function renovPlanoValorAtual(){
+    const sel = document.getElementById('renovarPlanoId');
+    const o = sel ? sel.options[sel.selectedIndex] : null;
+    return o ? parseFloat(o.dataset.valor || 0) : 0;
+}
+function atualizarNovoTotal(){
+    const box = document.getElementById('renovarDebitoBox');
+    const chk = document.getElementById('renovarDebito');
+    const debito = parseFloat(box?.dataset.debito || 0) || 0;
+    const incluir = !!(chk && chk.checked && debito > 0);
+    const total = renovPlanoValorAtual() + (incluir ? debito : 0);
+    const el = document.getElementById('renovarNovoTotal');
+    if(el) el.textContent = 'R$ ' + total.toFixed(2).replace('.', ',');
+    return total;
+}
 function abrirRenovacao(v){
     v = v || {};
     const form = document.getElementById('formRenovar');
@@ -494,6 +521,15 @@ function abrirRenovacao(v){
     document.getElementById('renovarClienteNome').textContent = (v.cliente || '') + ' (' + (v.plano_nome || v.planoNome || '') + ')';
     const sel = document.getElementById('renovarPlanoId');
     if(v.plano_id && sel.querySelector(`option[value="${v.plano_id}"]`)) sel.value = v.plano_id;
+    // Débito anterior: oferece transferência para o novo total
+    const debito = parseFloat(v.debito || 0) || 0;
+    const box = document.getElementById('renovarDebitoBox');
+    if(box){
+        box.dataset.debito = debito;
+        box.style.display = debito > 0.009 ? '' : 'none';
+        document.getElementById('renovarDebitoValor').textContent = 'R$ ' + debito.toFixed(2).replace('.', ',');
+        document.getElementById('renovarDebito').checked = debito > 0.009;
+    }
     // Início sugerido: dia seguinte à validade se ainda vigente, senão hoje
     let inicio = hojeISO();
     if(v.validade && v.validade >= inicio){ inicio = addDays(v.validade, 1); }
@@ -522,7 +558,9 @@ function abrirRenovacao(v){
     sel.onchange = function(){
         const o = this.options[this.selectedIndex];
         if(o) document.getElementById('renovarValor').value = parseFloat(o.dataset.valor || 0).toFixed(2);
+        atualizarNovoTotal();
     };
+    atualizarNovoTotal();
     mostrarModalRenovar();
 }
 function renderRestantes(rest){
@@ -534,57 +572,6 @@ function renderRestantes(rest){
         if((r.restante ?? 0) > 0){ tem = true; html += `<br>• ${r.nome}: <strong>${r.restante} restante(s)</strong>`; }
     });
     el.innerHTML = tem ? html : 'Nenhuma cota restante — novo vínculo começa zerado.';
-}
-function mostrarModalHistorico(){
-    const el = document.getElementById('modalHistorico');
-    if(window.bootstrap && bootstrap.Modal){
-        (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(el) : new bootstrap.Modal(el)).show();
-    } else if(window.$ && $.fn && $.fn.modal){ $('#modalHistorico').modal('show'); }
-}
-function esc(s){ const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
-async function abrirHistorico(clienteNome, url){
-    document.getElementById('histClienteNome').textContent = clienteNome || '';
-    document.getElementById('histBody').innerHTML = '<div class="text-center text-muted py-4">Carregando...</div>';
-    mostrarModalHistorico();
-    try{
-        const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
-        const j = await r.json();
-        const h = j.historico || [];
-        if(!h.length){ document.getElementById('histBody').innerHTML = '<div class="text-center text-muted py-4">Sem histórico para este cliente.</div>'; return; }
-        let html = `<div class="small text-muted mb-2">${h.length} vínculo(s) · o <strong>atual</strong> é o ativo · anteriores ficam preservados com cotas, agendamentos e caixa.</div>`;
-        h.forEach(v => {
-            const badgeAtivo = v.ativo ? '<span class="badge bg-success">ATUAL</span>' : '<span class="badge bg-secondary">anterior</span>';
-            const badgePago = v.pago ? `<span class="badge bg-success">Pago R$ ${Number(v.valor_pago).toFixed(2).replace('.', ',')} ${esc(v.forma_pagamento||'')} ${esc(v.pago_em||'')}</span>` : '<span class="badge bg-warning text-dark">Pendente (ao pagar, lança no Caixa)</span>';
-            html += `<div class="card mb-2 ${v.ativo ? 'border-success' : ''}"><div class="card-body p-2" style="font-size:12px">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <strong>${esc(v.plano_nome)} ${badgeAtivo}</strong>
-                    <span class="text-muted">${esc(v.data_inicio_br)} a ${esc(v.data_fim_br)}</span>
-                </div>
-                <div class="mb-1">${badgePago}</div>
-                <div><strong>Cotas:</strong> ${v.total_usada}/${v.total_contratada} usadas · ${v.total_contratada - v.total_usada} restantes</div>`;
-            (v.quotas || []).forEach(q => {
-                html += `<div class="ms-2">• ${esc(q.servico_nome)}: ${q.usada}/${q.contratada}${q.bonus ? ` (base ${q.base}+bônus ${q.bonus})` : ''} · ${q.contratada - q.usada} restantes</div>`;
-            });
-            if((v.usos || []).length){
-                html += `<div class="mt-1"><strong>Agendamentos com desconto do plano (${v.usos.length} uso(s)):</strong>`;
-                v.usos.forEach(u => { html += `<div class="ms-2">• Agto #${u.agendamento_id} ${esc(u.agendamento_data||'')} ${esc(u.agendamento_hora||'')} — ${esc(u.servico)} c/ ${esc(u.barbeiro)} <small class="text-muted">(${esc(u.usado_em||'')})</small></div>`; });
-                html += `</div>`;
-            } else { html += `<div class="text-muted">Nenhum agendamento descontou deste vínculo. Só conta quando o agendamento é <strong>realizado com "Usar cota do plano" marcado</strong>.</div>`; }
-            if((v.avulsos || []).length){
-                html += `<div class="mt-1"><strong>Realizados no período SEM usar o plano (${v.avulsos.length}):</strong>`;
-                v.avulsos.forEach(a => { html += `<div class="ms-2 text-muted">• Agto #${a.id} ${esc(a.data||'')} ${esc(a.hora||'')} — ${esc(a.servicos)} c/ ${esc(a.barbeiro)} · pagto ${esc(a.forma_pagamento||'-')}</div>`; });
-                html += `<small class="text-muted">Estes foram pagos à parte, por isso a cota continua cheia.</small></div>`;
-            }
-            if((v.caixa || []).length){
-                html += `<div class="mt-1"><strong>Caixa/Financeiro:</strong>`;
-                v.caixa.forEach(m => { html += `<div class="ms-2 text-success"><i class="fas fa-cash-register"></i> R$ ${Number(m.valor).toFixed(2).replace('.', ',')} — ${esc(m.descricao)} <small class="text-muted">(Caixa #${m.caixa_id} ${esc(m.caixa_data)})</small></div>`; });
-                html += `</div>`;
-            }
-            if(v.observacoes) html += `<div class="text-muted mt-1">Obs: ${esc(v.observacoes)}</div>`;
-            html += `</div></div>`;
-        });
-        document.getElementById('histBody').innerHTML = html;
-    }catch(e){ document.getElementById('histBody').innerHTML = '<div class="text-danger text-center py-4">Erro ao carregar histórico.</div>'; }
 }
 function abrirPagar(btn){
     const form = document.getElementById('formPagar');
@@ -603,8 +590,6 @@ function abrirPagar(btn){
 document.addEventListener('click', function(e){
     const btnP = e.target.closest ? e.target.closest('.btn-pagar') : null;
     if(btnP){ e.preventDefault(); abrirPagar(btnP); return; }
-    const btnH = e.target.closest ? e.target.closest('.btn-historico') : null;
-    if(btnH){ e.preventDefault(); abrirHistorico(btnH.dataset.cliente, btnH.dataset.historicoUrl); return; }
     const btn = e.target.closest ? e.target.closest('.btn-renovar') : null;
     if(!btn) return;
     e.preventDefault();
@@ -618,6 +603,7 @@ document.addEventListener('click', function(e){
         validade: btn.dataset.validade,
         inicio: btn.dataset.inicio,
         valor: btn.dataset.valor,
+        debito: btn.dataset.debito,
         forma: btn.dataset.forma,
         renewUrl: btn.dataset.renewUrl,
         restantes: restantes

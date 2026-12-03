@@ -1,12 +1,12 @@
 @extends('layouts.app')
 
 @php
-if (!function_exists('plHistRoute')) {
-    function plHistRoute($clienteId) {
+if (!function_exists('plFichaRoute')) {
+    function plFichaRoute($id) {
         if (request()->route('barbearia')) {
-            return route('tenant.admin.clientes-planos.historico', [request()->route('barbearia')->slug, $clienteId]);
+            return route('tenant.admin.clientes-planos.ficha', [request()->route('barbearia')->slug, $id]);
         }
-        return route('admin.clientes-planos.historico', $clienteId);
+        return route('admin.clientes-planos.ficha', $id);
     }
 }
 @endphp
@@ -160,7 +160,7 @@ table.rel-table tfoot td { padding: 12px 14px; font-weight: 800; border-top: 2px
                     <td class="num" style="color:var(--success)">R$ {{ number_format($pg, 2, ',', '.') }}</td>
                     <td class="num" style="color:var(--danger);font-weight:800">R$ {{ number_format($fal, 2, ',', '.') }}</td>
                     <td>{!! $st !!}</td>
-                    <td><a href="{{ plHistRoute($p->cliente_id) }}" class="btn btn-sm btn-outline-primary">abrir</a></td>
+                    <td><a href="{{ plFichaRoute($p->id) }}" class="btn btn-sm btn-outline-primary">abrir</a></td>
                 </tr>
                 @empty
                 <tr><td colspan="8" class="text-center text-muted py-4">Nenhum plano nesta situação. Ajuste os filtros.</td></tr>

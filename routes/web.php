@@ -202,6 +202,8 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
             Route::put('/{clientesPlano}', [ClientePlanoController::class, 'update'])->name('update');
             Route::post('/{clientesPlano}/renovar', [ClientePlanoController::class, 'renew'])->name('renew');
             Route::post('/{clientesPlano}/pagar', [ClientePlanoController::class, 'pagar'])->name('pagar');
+            Route::get('/{clientesPlano}/ficha', [ClientePlanoController::class, 'ficha'])->name('ficha');
+            Route::post('/{clientesPlano}/realizar-atendimento', [ClientePlanoController::class, 'realizarAtendimento'])->name('realizar-atendimento');
             Route::delete('/{clientesPlano}', [ClientePlanoController::class, 'destroy'])->name('destroy');
         });
 
@@ -399,6 +401,8 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
             Route::put('/{clientesPlano}', [ClientePlanoController::class, 'update'])->name('update');
             Route::post('/{clientesPlano}/renovar', [ClientePlanoController::class, 'renew'])->name('renew');
             Route::post('/{clientesPlano}/pagar', [ClientePlanoController::class, 'pagar'])->name('pagar');
+            Route::get('/{clientesPlano}/ficha', [ClientePlanoController::class, 'ficha'])->name('ficha');
+            Route::post('/{clientesPlano}/realizar-atendimento', [ClientePlanoController::class, 'realizarAtendimento'])->name('realizar-atendimento');
             Route::delete('/{clientesPlano}', [ClientePlanoController::class, 'destroy'])->name('destroy');
         });
 
