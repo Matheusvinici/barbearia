@@ -169,11 +169,14 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                     <td>
                         @php
                             $pagoValor = (float) ($v->valor_pago ?? 0);
-                            $badgePgto = $falta <= 0.009
+                            // "Pago" exige a flag + nada faltando; sem flag sempre aparece pendente/parcial
+                            $badgePgto = ($v->pago && $falta <= 0.009)
                                 ? '<span class="badge bg-success">✓ Pago</span>'
-                                : ($pagoValor > 0.009
-                                    ? '<span class="badge bg-warning text-dark">Parcial</span>'
-                                    : '<span class="badge bg-danger">Pendente</span>');
+                                : ($falta > 0.009
+                                    ? ($pagoValor > 0.009
+                                        ? '<span class="badge bg-warning text-dark">Parcial</span>'
+                                        : '<span class="badge bg-danger">Pendente</span>')
+                                    : '<span class="badge bg-warning text-dark">Pendente</span>');
                         @endphp
                         {!! $badgePgto !!}
                         <br><small class="text-muted">R$ {{ number_format($pagoValor, 2, ',', '.') }}/R$ {{ number_format($contratado, 2, ',', '.') }}</small>

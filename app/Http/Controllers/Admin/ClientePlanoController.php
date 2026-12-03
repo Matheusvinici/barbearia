@@ -197,7 +197,7 @@ class ClientePlanoController extends Controller
     public function update(Request $request, ?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
     {
         abort_if(!$clientesPlano, 404);
-        $wasPago = (bool) $clientesPlano->pago;
+        $valorPagoAnterior = (float) $clientesPlano->valor_pago;
 
         $data = $request->validate([
             'plano_id' => 'required|exists:planos,id',
@@ -215,13 +215,13 @@ class ClientePlanoController extends Controller
 
         $data['ativo'] = $request->boolean('ativo', true);
         $data['pago'] = $request->boolean('pago', false);
-        if ($data['pago'] && !$wasPago) {
-            $data['pago_em'] = now();
+        if ($data['pago']) {
+            $data['pago_em'] = $clientesPlano->pago_em ?? now();
             if (empty($data['valor_pago'])) {
                 $plano = Plano::find($data['plano_id']);
                 $data['valor_pago'] = $clientesPlano->valor_pago ?? $plano?->valor ?? 0;
             }
-        } elseif (!$data['pago']) {
+        } else {
             $data['pago_em'] = null;
         }
         if (!empty($data['vencimento']) && empty($data['data_fim'])) {
@@ -232,8 +232,10 @@ class ClientePlanoController extends Controller
 
         $clientesPlano->update($data);
 
-        if ($clientesPlano->pago && !$wasPago && $clientesPlano->valor_pago > 0) {
-            $this->registrarPagamentoNoCaixa($clientesPlano);
+        // Lança no Caixa só a diferença paga a mais (evita duplicar o que já entrou)
+        $diferencaPaga = (float) $clientesPlano->valor_pago - $valorPagoAnterior;
+        if ($diferencaPaga > 0.009) {
+            $this->registrarPagamentoNoCaixa($clientesPlano, $diferencaPaga);
         }
 
         $route = $this->isTenantContext()
