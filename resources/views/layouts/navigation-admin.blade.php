@@ -110,9 +110,21 @@
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a href="{{ route('admin.relatorios.index') }}" class="nav-link {{ request()->is('admin/relatorios*') ? 'active' : '' }}">
+                    <a href="{{ route('admin.relatorios.index') }}" class="nav-link {{ request()->is('admin/relatorios') ? 'active' : '' }}">
                         <i class="far fa-circle nav-icon"></i>
                         <p>Relatórios</p>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="{{ route('admin.relatorios.planos') }}" class="nav-link {{ request()->is('admin/relatorios/planos*') ? 'active' : '' }}">
+                        <i class="far fa-circle nav-icon"></i>
+                        <p>Rel. Planos</p>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="{{ route('admin.relatorios.previsao') }}" class="nav-link {{ request()->is('admin/relatorios/previsao*') ? 'active' : '' }}">
+                        <i class="far fa-circle nav-icon"></i>
+                        <p>Previsão</p>
                     </a>
                 </li>
             </ul>

@@ -8,6 +8,7 @@ use App\Models\Barbearia;
 use App\Models\Barbeiro;
 use App\Models\Caixa;
 use App\Models\CaixaMovimentacao;
+use App\Models\ClientePlano;
 use App\Models\ClientePlanoUso;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -81,6 +82,7 @@ class AgendamentoController extends Controller
             'cliente_plano_id' => 'nullable|exists:cliente_plano,id',
             'desconto' => 'nullable|boolean',
             'valor_desconto' => 'nullable|numeric|min:0',
+            'valor_abate' => 'nullable|numeric|min:0',
         ]);
         $usarPlano = $request->boolean('usar_plano', $agendamento->usar_plano);
         if (($data['forma_pagamento'] ?? null) === 'Plano') $usarPlano = true;
@@ -138,6 +140,27 @@ class AgendamentoController extends Controller
         }
         if ($usarPlano) $this->registrarUsoPlano($ag);
 
+        // Valor recebido na sessão abate o débito do plano e entra no Caixa
+        $msgAbate = '';
+        $valorAbateReq = max(0, (float) ($data['valor_abate'] ?? 0));
+        if ($usarPlano && $valorAbateReq > 0.009 && $ag->clientePlano) {
+            $vinc = $ag->clientePlano->fresh()->load(['cliente', 'plano']);
+            $contratado = (float) ($vinc->valor_total ?? $vinc->plano?->valor ?? 0);
+            $pendente = max(0, $contratado - (float) ($vinc->valor_pago ?? 0));
+            if ($pendente > 0.009) {
+                $abate = min($valorAbateReq, $pendente);
+                $vinc->valor_pago = round((float) $vinc->valor_pago + $abate, 2);
+                if ($contratado > 0 && (float) $vinc->valor_pago >= $contratado - 0.009) {
+                    $vinc->pago = true;
+                    $vinc->pago_em = $vinc->pago_em ?? now();
+                }
+                $vinc->save();
+                $this->registrarPagamentoPlanoNoCaixa($vinc, $abate, "Plano {$vinc->plano->nome} - {$vinc->cliente->nome} (recebido na sessão " . now()->format('d/m/Y') . ')');
+                $faltaDepois = max(0, $contratado - (float) $vinc->valor_pago);
+                $msgAbate = ' Abatido R$ ' . number_format($abate, 2, ',', '.') . ' do plano' . ($faltaDepois > 0.009 ? ' (restam R$ ' . number_format($faltaDepois, 2, ',', '.') . ').' : ' (plano quitado!).');
+            }
+        }
+
         $msg = 'Serviço marcado como realizado!';
         $agMsg = $ag->fresh();
         if ($usarPlano && isset($resumo) && $resumo['tem_plano'] && !$resumo['expirado'] && $resumo['pago']) {
@@ -149,7 +172,7 @@ class AgendamentoController extends Controller
         } elseif ($agMsg->desconto) {
             $msg = 'Serviço realizado com desconto! Valor final R$ ' . number_format((float) $agMsg->total, 2, ',', '.') . ' lançado no caixa.';
         }
-        return redirect()->back()->with('success', $msg);
+        return redirect()->back()->with('success', $msg . $msgAbate);
     }
 
     public function cancelar(Request $request, ?Barbearia $barbearia = null, ?Agendamento $agendamento = null)
@@ -229,6 +252,44 @@ class AgendamentoController extends Controller
             'descricao' => $descricao,
             'origem_type' => Agendamento::class,
             'origem_id' => $agendamento->id,
+        ]);
+    }
+
+    private function registrarPagamentoPlanoNoCaixa(ClientePlano $cp, float $valor, string $descricao): void
+    {
+        $valor = round($valor, 2);
+        if ($valor <= 0) return;
+        $cp->loadMissing(['cliente']);
+        $dataStr = Carbon::now()->format('Y-m-d');
+
+        $caixa = Caixa::whereDate('data', $dataStr);
+        if ($cp->barbearia_id) {
+            $caixa->where('barbearia_id', $cp->barbearia_id);
+        }
+        $caixa = $caixa->first();
+
+        if (!$caixa) {
+            $caixa = Caixa::create([
+                'barbearia_id' => $cp->barbearia_id,
+                'data' => $dataStr,
+                'saldo_inicial' => 0,
+            ]);
+        }
+
+        if (!$caixa->fechado) {
+            $caixa->increment('total_entradas', $valor);
+            $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
+            $caixa->save();
+        }
+
+        CaixaMovimentacao::create([
+            'barbearia_id' => $caixa->barbearia_id,
+            'caixa_id' => $caixa->id,
+            'tipo' => 'entrada',
+            'valor' => $valor,
+            'descricao' => $descricao,
+            'origem_type' => ClientePlano::class,
+            'origem_id' => $cp->id,
         ]);
     }
 }

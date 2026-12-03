@@ -128,9 +128,17 @@
     @endif
 
     @if($user->can('relatorio.view'))
-    <a href="{{ navRoute('relatorios.index') }}" class="nav-item {{ isActive(['admin/relatorios']) ? 'active' : '' }}">
+    <a href="{{ navRoute('relatorios.index') }}" class="nav-item {{ isActive(['admin/relatorios']) && !isActive(['admin/relatorios/planos', 'admin/relatorios/previsao', 'admin/relatorios/servicos']) ? 'active' : '' }}">
         <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         <span>Relatórios</span>
+    </a>
+    <a href="{{ navRoute('relatorios.planos') }}" class="nav-item {{ isActive(['admin/relatorios/planos']) ? 'active' : '' }}" style="padding-left: 48px; font-size: 13px;">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7l8.7 5 8.7-5M12 22V12"/></svg>
+        <span>Rel. Planos</span>
+    </a>
+    <a href="{{ navRoute('relatorios.previsao') }}" class="nav-item {{ isActive(['admin/relatorios/previsao']) ? 'active' : '' }}" style="padding-left: 48px; font-size: 13px;">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>Previsão</span>
     </a>
     @endif
 </div>

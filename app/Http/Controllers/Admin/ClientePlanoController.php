@@ -141,6 +141,7 @@ class ClientePlanoController extends Controller
             'data_fim' => 'nullable|date|after_or_equal:data_inicio',
             'vencimento' => 'nullable|date|after_or_equal:data_inicio',
             'cpf' => 'nullable|string|max:14',
+            'valor_total' => 'nullable|numeric|min:0',
             'valor_pago' => 'nullable|numeric|min:0',
             'forma_pagamento' => 'nullable|string|max:50',
             'pago' => 'boolean',
@@ -156,11 +157,14 @@ class ClientePlanoController extends Controller
         }
         $data['barbearia_id'] = $barbeariaId;
         $data['pago'] = $request->boolean('pago', false);
+        $planoRef = Plano::find($data['plano_id']);
+        if (empty($data['valor_total'])) {
+            $data['valor_total'] = $data['valor_pago'] ?? $planoRef?->valor ?? 0;
+        }
         if ($data['pago']) {
             $data['pago_em'] = now();
             if (empty($data['valor_pago'])) {
-                $plano = Plano::find($data['plano_id']);
-                $data['valor_pago'] = $plano?->valor ?? 0;
+                $data['valor_pago'] = $data['valor_total'] ?? $planoRef?->valor ?? 0;
             }
         }
         if (!empty($data['vencimento']) && empty($data['data_fim'])) {
@@ -201,6 +205,7 @@ class ClientePlanoController extends Controller
             'data_fim' => 'nullable|date|after_or_equal:data_inicio',
             'vencimento' => 'nullable|date|after_or_equal:data_inicio',
             'cpf' => 'nullable|string|max:14',
+            'valor_total' => 'nullable|numeric|min:0',
             'valor_pago' => 'nullable|numeric|min:0',
             'forma_pagamento' => 'nullable|string|max:50',
             'pago' => 'boolean',
@@ -314,6 +319,7 @@ class ClientePlanoController extends Controller
             'data_inicio' => $dataInicio->format('Y-m-d'),
             'data_fim' => $vencimento->format('Y-m-d'),
             'vencimento' => $vencimento->format('Y-m-d'),
+            'valor_total' => $plano?->valor ?? $clientesPlano->valor_total ?? $clientesPlano->plano?->valor ?? 0,
             'valor_pago' => $valorPago,
             'forma_pagamento' => $data['forma_pagamento'] ?? $clientesPlano->forma_pagamento,
             'pago' => $pago,
@@ -419,6 +425,8 @@ class ClientePlanoController extends Controller
                 'expirado' => $cp->expirado,
                 'pago' => (bool) $cp->pago,
                 'valor_pago' => $cp->valor_pago,
+                'valor_contratado' => (float) ($cp->valor_total ?? $cp->plano->valor ?? 0),
+                'pendente_plano' => max(0, (float) ($cp->valor_total ?? $cp->plano->valor ?? 0) - (float) ($cp->valor_pago ?? 0)),
                 'forma_pagamento' => $cp->forma_pagamento,
                 'quotas' => $cp->saldo->map(fn($s) => [
                     'servico_id' => $s['servico_id'],
@@ -438,11 +446,18 @@ class ClientePlanoController extends Controller
         return response()->json(['cliente_id' => $cliente->id, 'planos' => $ativos]);
     }
 
-    private function registrarPagamentoNoCaixa(ClientePlano $cp): void
+    /**
+     * Registra pagamento (total ou parcial) do plano no Caixa.
+     * Sem $valor: lança o valor_pago do vínculo (fluxo vincular/atualizar).
+     * Com $valor: lança apenas esse valor (pagamento parcial / abate na sessão).
+     */
+    private function registrarPagamentoNoCaixa(ClientePlano $cp, ?float $valor = null, ?string $descricao = null, ?string $dataStr = null): void
     {
         $cp->load(['cliente', 'plano']);
+        $valor = round($valor ?? (float) $cp->valor_pago, 2);
+        if ($valor <= 0) return;
         $barbeariaId = $cp->barbearia_id ?? $cp->cliente?->barbearia_id ?? $this->tenantId();
-        $dataStr = $cp->pago_em ? Carbon::parse($cp->pago_em)->format('Y-m-d') : Carbon::now()->format('Y-m-d');
+        $dataStr = $dataStr ?? ($cp->pago_em ? Carbon::parse($cp->pago_em)->format('Y-m-d') : Carbon::now()->format('Y-m-d'));
 
         $caixa = Caixa::whereDate('data', $dataStr);
         if ($barbeariaId) {
@@ -462,7 +477,7 @@ class ClientePlanoController extends Controller
         }
 
         if (!$caixa->fechado) {
-            $caixa->increment('total_entradas', $cp->valor_pago);
+            $caixa->increment('total_entradas', $valor);
             $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
             $caixa->save();
         }
@@ -471,11 +486,50 @@ class ClientePlanoController extends Controller
             'barbearia_id' => $caixa->barbearia_id,
             'caixa_id' => $caixa->id,
             'tipo' => 'entrada',
-            'valor' => $cp->valor_pago,
-            'descricao' => "Plano {$cp->plano->nome} - {$cp->cliente->nome}" . ($cp->forma_pagamento ? " ({$cp->forma_pagamento})" : ''),
+            'valor' => $valor,
+            'descricao' => $descricao ?? ("Plano {$cp->plano->nome} - {$cp->cliente->nome}" . ($cp->forma_pagamento ? " ({$cp->forma_pagamento})" : '')),
             'origem_type' => ClientePlano::class,
             'origem_id' => $cp->id,
             'user_id' => Auth::guard('web')->id(),
         ]);
+    }
+
+    /**
+     * Pagar / pagar parcial: acumula no valor_pago, quita quando atinge o total
+     * e lança cada pagamento no Caixa (igual ao de fisioterapeuta).
+     */
+    public function pagar(Request $request, ?Barbearia $barbearia = null, ?ClientePlano $clientesPlano = null)
+    {
+        abort_if(!$clientesPlano, 404);
+        $data = $request->validate([
+            'valor' => 'required|numeric|min:0.01',
+            'forma_pagamento' => 'nullable|string|max:50',
+        ]);
+
+        $clientesPlano->load(['cliente', 'plano']);
+        $totalContratado = (float) ($clientesPlano->valor_total ?? $clientesPlano->plano?->valor ?? 0);
+        $novoPago = round((float) $clientesPlano->valor_pago + (float) $data['valor'], 2);
+
+        $clientesPlano->valor_pago = $novoPago;
+        if (!empty($data['forma_pagamento'])) {
+            $clientesPlano->forma_pagamento = $data['forma_pagamento'];
+        }
+        if ($totalContratado > 0 && $novoPago >= $totalContratado - 0.009) {
+            $clientesPlano->pago = true;
+            $clientesPlano->pago_em = $clientesPlano->pago_em ?? now();
+        }
+        $clientesPlano->save();
+
+        $this->registrarPagamentoNoCaixa($clientesPlano, (float) $data['valor'], null, Carbon::now()->format('Y-m-d'));
+
+        $falta = max(0, $totalContratado - $novoPago);
+        $route = $this->isTenantContext()
+            ? route('tenant.admin.clientes-planos.index', $this->getTenant()->slug)
+            : route('admin.clientes-planos.index');
+
+        $msg = "Pagamento de R$ " . number_format((float) $data['valor'], 2, ',', '.') . " registrado para {$clientesPlano->cliente->nome}" . (!empty($data['forma_pagamento']) ? " ({$data['forma_pagamento']})" : '') . '.';
+        $msg .= $falta > 0.009 ? ' Resta R$ ' . number_format($falta, 2, ',', '.') . ' pendente.' : ' Dívida quitada!';
+
+        return redirect()->to($route)->with('success', $msg);
     }
 }

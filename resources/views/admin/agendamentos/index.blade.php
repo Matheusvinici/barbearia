@@ -18,8 +18,9 @@ $ref = $ref ?? Carbon::parse($data ?? now()->format('Y-m-d'));
 $hojeStr = Carbon::today()->format('Y-m-d');
 $agendamentosDia = $agendamentosDia ?? $agendamentos;
 $totalPeriodo = $agendamentos->count();
-$pendentesCount = $agendamentos->where('status', '!=', 'realizado')->count();
+$pendentesCount = $agendamentos->whereIn('status', ['pendente', 'confirmado'])->count();
 $realizadosCount = $agendamentos->where('status', 'realizado')->count();
+$canceladosCount = $agendamentos->whereIn('status', ['cancelado', 'ausente'])->count();
 $totalDia = $agendamentosDia->count();
 $totalServicosPeriodo = $agendamentos->sum(fn ($ag) => $ag->servicos->count());
 $confirmadosPeriodo = $agendamentos->where('status', 'confirmado')->count();
@@ -92,6 +93,8 @@ foreach ($agendamentos as $a) {
         'barbeiro' => $a->barbeiro->nome ?? '-',
         'plano' => $pi && $pi->plano ? $pi->plano->nome : '—',
         'pode_realizar' => in_array($a->status, ['pendente', 'confirmado']),
+        'pode_cancelar' => in_array($a->status, ['pendente', 'confirmado']),
+        'cancelar_url' => $slug ? route('tenant.admin.agendamentos.cancelar', [$slug, $a->id]) : route('admin.agendamentos.cancelar', $a->id),
         'realizar_url' => $slug ? route('tenant.admin.agendamentos.realizar', [$slug, $a->id]) : route('admin.agendamentos.realizar', $a->id),
         'edit_url' => $slug ? route('tenant.admin.agendamentos.edit', [$slug, $a->id]) : route('admin.agendamentos.edit', $a->id),
         'pacote_url' => ($slug ? route('tenant.admin.clientes-planos.index', [$slug]) : route('admin.clientes-planos.index')) . '?cliente_id=' . $a->cliente_id,
@@ -275,6 +278,15 @@ foreach ($agendamentos as $a) {
 .detalhe-btn.primary { background: var(--accent); border-color: var(--accent); color: #0d0d12; }
 .detalhe-btn.primary:hover { background: var(--accent-hover); color: #0d0d12; }
 .detalhe-btn.wide { grid-column: span 2; }
+.detalhe-btn.danger-outline { border-color: var(--danger); color: var(--danger); background: transparent; }
+.detalhe-btn.danger-outline:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+.cancel-switch-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-top: 12px; }
+.cancel-switch-box .cancel-switch-label { font-size: 13px; font-weight: 700; }
+.cancel-switch-box small { display: block; font-weight: 500; color: var(--text-muted); font-size: 11.5px; margin-top: 2px; }
+#detCancelarSwitch { width: 44px; height: 24px; appearance: none; -webkit-appearance: none; background: var(--border-strong); border-radius: 999px; position: relative; cursor: pointer; transition: background 150ms; flex-shrink: 0; }
+#detCancelarSwitch:checked { background: var(--danger); }
+#detCancelarSwitch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left 150ms; }
+#detCancelarSwitch:checked::after { left: 22px; }
 .panel-footer { padding: 0.5rem 1.5rem 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .result-info { font-size: 13px; color: var(--text-muted); }
 .result-info strong { color: var(--text); font-weight: 700; }
@@ -346,7 +358,7 @@ foreach ($agendamentos as $a) {
         <div class="stat-top"><div class="stat-icon red"><svg class="icon"><use href="#i-people"/></svg></div></div>
         <div class="stat-label">Pendentes</div>
         <div class="stat-value">{{ $pendentesCount }}</div>
-        <div class="stat-sub">{{ $totalDia }} no dia de referência</div>
+        <div class="stat-sub">{{ $totalDia }} no dia · {{ $canceladosCount }} cancelados</div>
     </div>
 </section>
 
@@ -397,6 +409,11 @@ foreach ($agendamentos as $a) {
                 Realizados
                 <span class="count" id="countRealizados">{{ $realizadosCount }}</span>
             </button>
+            <button type="button" class="status-toggle-btn" id="btnCancelados" onclick="toggleLista('cancelados')">
+                <svg class="icon icon-xs"><use href="#i-close"/></svg>
+                Cancelados
+                <span class="count" id="countCancelados">{{ $canceladosCount }}</span>
+            </button>
         </div>
         <div class="result-count" id="resultCount"><strong>{{ $totalPeriodo }}</strong> de <strong>{{ $totalPeriodo }}</strong> resultados</div>
     </div>
@@ -428,6 +445,7 @@ foreach ($agendamentos as $a) {
                         $horaFmt = $agendamento->hora_inicio instanceof Carbon ? $agendamento->hora_inicio->format('H:i') : substr((string)$agendamento->hora_inicio, 0, 5);
                         $searchBlob = mb_strtolower(($agendamento->cliente->nome ?? '') . ' ' . ($agendamento->cliente->telefone ?? '') . ' ' . $serviceNames . ' ' . ($agendamento->barbeiro->nome ?? ''), 'UTF-8');
                         $realizarUrl = $slug ? route('tenant.admin.agendamentos.realizar', [$slug, $agendamento->id]) : route('admin.agendamentos.realizar', $agendamento->id);
+                        $cancelarUrl = $slug ? route('tenant.admin.agendamentos.cancelar', [$slug, $agendamento->id]) : route('admin.agendamentos.cancelar', $agendamento->id);
                         $pacoteUrl = $slug ? route('tenant.admin.clientes-planos.index', [$slug]) . '?cliente_id=' . $agendamento->cliente_id : route('admin.clientes-planos.index') . '?cliente_id=' . $agendamento->cliente_id;
                         $editUrl = $slug ? route('tenant.admin.agendamentos.edit', [$slug, $agendamento]) : route('admin.agendamentos.edit', $agendamento);
                         $waUrl = 'https://wa.me/55' . preg_replace('/[^0-9]/', '', $agendamento->cliente->telefone ?? '');
@@ -476,6 +494,9 @@ foreach ($agendamentos as $a) {
                                 @if(in_array($agendamento->status, ['pendente', 'confirmado']))
                                 <button class="action-btn warning" data-action="{{ $realizarUrl }}" data-cliente-id="{{ $agendamento->cliente_id }}" data-total="{{ (float) ($agendamento->total ?? 0) }}" onclick="event.stopPropagation();abrirModalRealizar(this, '{{ addslashes($agendamento->cliente->nome) }}', '{{ $horaFmt }}')">
                                     <span class="action-label">✔ Realizar</span>
+                                </button>
+                                <button class="action-btn danger" onclick="event.stopPropagation();cancelarAgendamento('{{ $cancelarUrl }}', '{{ addslashes($agendamento->cliente->nome) }}')" title="Cliente cancelou — mover para Cancelados (sem mexer no financeiro)">
+                                    <span class="action-label">✕ Cancelar</span>
                                 </button>
                                 @endif
                                 <a href="{{ $pacoteUrl }}" class="action-btn neutral" onclick="event.stopPropagation()" title="Criar pacote"><span class="action-label">📦 Pacote</span></a>
@@ -606,6 +627,14 @@ foreach ($agendamentos as $a) {
                     <a class="detalhe-btn" id="detWhatsapp" href="#" target="_blank">💬 WhatsApp</a>
                     <button class="detalhe-btn" data-bs-dismiss="modal">Fechar</button>
                 </div>
+                <div class="cancel-switch-box" id="detCancelarBox">
+                    <div>
+                        <div class="cancel-switch-label">✕ Cliente cancelou?</div>
+                        <small>Ative a chave e confirme — sai da agenda e vai para a aba Cancelados (sem mexer no financeiro).</small>
+                    </div>
+                    <input type="checkbox" id="detCancelarSwitch" title="Cliente cancelou">
+                </div>
+                <button type="button" class="detalhe-btn danger-outline" id="detCancelar" style="width:100%;margin-top:10px">✕ Cancelar agendamento</button>
             </div>
         </div>
     </div>
@@ -667,6 +696,18 @@ foreach ($agendamentos as $a) {
                         <small class="text-muted">Se marcado e dentro da cota, não lança no Caixa (já pago via mensalidade).</small>
                         <input type="hidden" name="cliente_plano_id" id="realizarClientePlanoId">
                     </div>
+                    <div class="mb-3 p-2 border rounded bg-light" id="realizarAbateWrap" style="display:none">
+                        <div class="alert alert-warning small mb-2 py-2" id="realizarAbateInfo"></div>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <label class="form-label small mb-1">Valor recebido (abate o plano) R$</label>
+                                <input type="number" step="0.01" min="0" name="valor_abate" id="realizarValorAbate" class="form-control form-control-sm" placeholder="0,00" value="0">
+                            </div>
+                            <div class="col-6 d-flex align-items-end">
+                                <small class="text-muted">Entra no Caixa e abate o débito do plano (pode ser parcial).</small>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -721,11 +762,18 @@ function toggleLista(mode) {
     listMode = mode;
     document.getElementById('btnPendentes')?.classList.toggle('active', mode === 'pendentes');
     document.getElementById('btnRealizados')?.classList.toggle('active', mode === 'realizados');
+    document.getElementById('btnCancelados')?.classList.toggle('active', mode === 'cancelados');
     aplicaFiltros();
 }
 function matchMode(status) {
     if (listMode === 'realizados') return status === 'realizado';
-    return status !== 'realizado';
+    if (listMode === 'cancelados') return status === 'cancelado' || status === 'ausente';
+    return status === 'pendente' || status === 'confirmado';
+}
+function emptyMsgForMode() {
+    if (listMode === 'realizados') return 'Nenhum agendamento realizado para este filtro.';
+    if (listMode === 'cancelados') return 'Nenhum agendamento cancelado neste período.';
+    return 'Nenhum agendamento pendente para este filtro.';
 }
 function aplicaFiltros() {
     const q = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
@@ -745,7 +793,7 @@ function aplicaFiltros() {
         const tbody = document.getElementById('appointmentsBody');
         const tr = document.createElement('tr');
         tr.id = 'emptyRow';
-        tr.innerHTML = '<td colspan="4" style="text-align:center;padding:40px 22px;color:var(--text-muted);">Nenhum agendamento encontrado para este filtro.</td>';
+        tr.innerHTML = '<td colspan="4" style="text-align:center;padding:40px 22px;color:var(--text-muted);">' + emptyMsgForMode() + '</td>';
         tbody.appendChild(tr);
     }
     // SEMANA
@@ -785,7 +833,7 @@ function aplicaFiltros() {
         const totalEl = cell.querySelector('.mes-total');
         if (totalEl) {
             const all = cell.querySelectorAll('.mes-chip').length;
-            totalEl.textContent = (q || listMode === 'realizados' ? vis + '/' + all : all) + ' ag.';
+            totalEl.textContent = (q || listMode !== 'pendentes' ? vis + '/' + all : all) + ' ag.';
         }
     });
     const shown = currentVisao === 'dia' ? shownDia : (currentVisao === 'semana' ? shownSem : shownMes);
@@ -817,8 +865,55 @@ function abrirDetalhes(id) {
     params.set('visao', 'dia'); params.set('data', d.data_iso);
     document.getElementById('detVerDia').href = window.location.pathname + '?' + params.toString();
     document.getElementById('detRealizar').style.display = d.pode_realizar ? '' : 'none';
+    const podeCancelar = !!d.pode_cancelar;
+    const btnC = document.getElementById('detCancelar');
+    const boxC = document.getElementById('detCancelarBox');
+    const swC = document.getElementById('detCancelarSwitch');
+    if (swC) swC.checked = false;
+    if (btnC) btnC.style.display = podeCancelar ? '' : 'none';
+    if (boxC) boxC.style.display = podeCancelar ? '' : 'none';
     new bootstrap.Modal(document.getElementById('modalDetalhes')).show();
 }
+function getCsrfToken() {
+    return document.querySelector('meta[name="csrf-token"]')?.content
+        || document.querySelector('input[name="_token"]')?.value
+        || '{{ csrf_token() }}';
+}
+async function cancelarAgendamento(url, nome) {
+    const res = await Swal.fire({
+        title: 'Cancelar agendamento?',
+        html: nome ? ('Cliente <strong>' + nome + '</strong> solicitou cancelamento?<br><small class="text-muted">Vai sair da agenda e ir para a aba <strong>Cancelados</strong> (sem mexer no financeiro).</small>') : 'Confirmar cancelamento? Vai para a aba <strong>Cancelados</strong>.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonText: 'Voltar',
+        confirmButtonText: 'Sim, cancelar',
+        reverseButtons: true,
+    });
+    if (!res.isConfirmed) return;
+    try {
+        const r = await fetch(url, {
+            method: 'PUT',
+            headers: { 'X-CSRF-TOKEN': getCsrfToken(), 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.success === false) throw new Error(j.message || 'Não foi possível cancelar.');
+        try { bootstrap.Modal.getInstance(document.getElementById('modalDetalhes'))?.hide(); } catch (e) {}
+        Swal.fire('Cancelado!', j.message || 'Movido para Cancelados.', 'success').then(() => location.reload());
+    } catch (e) {
+        Swal.fire('Erro', e.message || 'Falha ao cancelar.', 'error');
+    }
+}
+document.getElementById('detCancelarSwitch')?.addEventListener('change', function() {
+    if (this.checked && detalheAtual && detalheAtual.cancelar_url) {
+        cancelarAgendamento(detalheAtual.cancelar_url, detalheAtual.nome || '');
+        this.checked = false;
+    }
+});
+document.getElementById('detCancelar')?.addEventListener('click', function() {
+    if (!detalheAtual || !detalheAtual.cancelar_url) return;
+    cancelarAgendamento(detalheAtual.cancelar_url, detalheAtual.nome || '');
+});
 function realizarDoDetalhe() {
     if (!detalheAtual) return;
     const m = bootstrap.Modal.getInstance(document.getElementById('modalDetalhes'));
@@ -880,6 +975,8 @@ function abrirModalRealizar(btn, nome, hora) {
     getEl('realizarDescontoFields').style.display='none';
     getEl('realizarValorDesconto').value=0;
     getEl('realizarDescontoWrap').style.display='';
+    if(getEl('realizarAbateWrap')) getEl('realizarAbateWrap').style.display='none';
+    if(getEl('realizarValorAbate')) getEl('realizarValorAbate').value=0;
     currentRealizarPlano = null;
     currentRealizarTotal = 0;
     try {
@@ -916,6 +1013,22 @@ function toggleDescontoPorPlano(info){
         wrap.style.display='';
     }
     atualizarDescontoFinal();
+    toggleAbate();
+}
+function toggleAbate(){
+    var usar = getEl('realizarUsarPlano') && getEl('realizarUsarPlano').checked;
+    var pend = currentRealizarPlano ? parseFloat(currentRealizarPlano.pendente_plano || 0) : 0;
+    if(isNaN(pend)) pend = 0;
+    var wrap = getEl('realizarAbateWrap');
+    if(!wrap) return;
+    if(usar && pend > 0.009){
+        wrap.style.display = '';
+        getEl('realizarAbateInfo').innerHTML = 'Este plano tem <strong>' + fmtMoeda(pend) + ' pendente</strong> (contratado ' + fmtMoeda(currentRealizarPlano.valor_contratado) + '). O valor recebido abate o débito e entra no Caixa.';
+        getEl('realizarValorAbate').max = pend.toFixed(2);
+    } else {
+        wrap.style.display = 'none';
+        if(getEl('realizarValorAbate')) getEl('realizarValorAbate').value = 0;
+    }
 }
 function showRealizarPlano(info){
     if (!info || !info.plano_id) {
@@ -963,7 +1076,7 @@ function showRealizarPlano(info){
     toggleDescontoPorPlano(info);
 }
 document.addEventListener('DOMContentLoaded', function(){
-    if(getEl('realizarUsarPlano')) getEl('realizarUsarPlano').addEventListener('change', atualizarDescontoFinal);
+    if(getEl('realizarUsarPlano')) getEl('realizarUsarPlano').addEventListener('change', function(){ atualizarDescontoFinal(); toggleAbate(); });
     if(getEl('realizarForma')) getEl('realizarForma').addEventListener('change', function(){
         if (this.value==='Plano' && currentRealizarPlano && getEl('realizarUsarPlano')) getEl('realizarUsarPlano').checked = true;
         if (this.value==='Plano') { if(getEl('realizarDesconto')) getEl('realizarDesconto').checked = false; if(getEl('realizarDescontoFields')) getEl('realizarDescontoFields').style.display='none'; }

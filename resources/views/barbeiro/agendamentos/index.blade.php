@@ -156,6 +156,11 @@
                             <option value="Plano">Plano</option>
                         </select>
                     </div>
+                    <div class="mb-3 p-2 border rounded bg-light">
+                        <label class="form-label small mb-1 fw-semibold">Valor recebido (abate o plano) R$</label>
+                        <input type="number" step="0.01" min="0" name="valor_abate" id="realizarValorAbateB" class="form-control form-control-sm" placeholder="0,00" value="0">
+                        <small class="text-muted">Se o cliente tem plano com débito e pagou algo agora, abate o débito e entra no Caixa. Deixe 0 se não recebeu.</small>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>

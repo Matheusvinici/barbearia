@@ -13,6 +13,7 @@ use App\Models\BloqueioAgenda;
 use App\Models\Configuracao;
 use App\Models\Caixa;
 use App\Models\CaixaMovimentacao;
+use App\Models\ClientePlano;
 use App\Models\ClientePlanoUso;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -145,6 +146,8 @@ class AgendamentoController extends Controller
             $validade = $pi->vencimento ?? $pi->data_fim;
             // status por serviço para este agendamento
             $resumo = $a->resumo_plano;
+            $contratadoInfo = (float) ($pi->valor_total ?? $pi->plano->valor ?? 0);
+            $pendenteInfo = max(0, $contratadoInfo - (float) ($pi->valor_pago ?? 0));
             $agPlanosMap[$a->id] = [
                 'id' => $pi->id,
                 'plano_id' => $pi->plano_id,
@@ -154,6 +157,9 @@ class AgendamentoController extends Controller
                 'dias_para_vencer' => $pi->dias_para_vencer,
                 'expirado' => $pi->expirado,
                 'pago' => (bool) $pi->pago,
+                'valor_contratado' => $contratadoInfo,
+                'valor_pago_plano' => (float) ($pi->valor_pago ?? 0),
+                'pendente_plano' => $pendenteInfo,
                 'total_contratada' => $pi->total_contratada,
                 'total_restante' => $pi->total_restante,
                 'dentro' => $resumo['dentro'],
@@ -677,6 +683,7 @@ class AgendamentoController extends Controller
             'cliente_plano_id' => 'nullable|exists:cliente_plano,id',
             'desconto' => 'nullable|boolean',
             'valor_desconto' => 'nullable|numeric|min:0',
+            'valor_abate' => 'nullable|numeric|min:0',
         ]);
         $usarPlano = $request->boolean('usar_plano', $agendamento->usar_plano);
         if (($data['forma_pagamento'] ?? null) === 'Plano') {
@@ -753,6 +760,26 @@ class AgendamentoController extends Controller
         if ($usarPlano) {
             $this->registrarUsoPlano($agFresh);
         }
+        // Valor recebido na sessão abate o débito do plano e entra no Caixa (igual fisio)
+        $msgAbate = '';
+        $valorAbateReq = max(0, (float) ($data['valor_abate'] ?? 0));
+        if ($usarPlano && $valorAbateReq > 0.009 && $agFresh->clientePlano) {
+            $vinc = $agFresh->clientePlano->fresh()->load(['cliente', 'plano']);
+            $contratado = (float) ($vinc->valor_total ?? $vinc->plano?->valor ?? 0);
+            $pendente = max(0, $contratado - (float) ($vinc->valor_pago ?? 0));
+            if ($pendente > 0.009) {
+                $abate = min($valorAbateReq, $pendente);
+                $vinc->valor_pago = round((float) $vinc->valor_pago + $abate, 2);
+                if ($contratado > 0 && (float) $vinc->valor_pago >= $contratado - 0.009) {
+                    $vinc->pago = true;
+                    $vinc->pago_em = $vinc->pago_em ?? now();
+                }
+                $vinc->save();
+                $this->registrarPagamentoPlanoNoCaixa($vinc, $abate, "Plano {$vinc->plano->nome} - {$vinc->cliente->nome} (recebido na sessão " . now()->format('d/m/Y') . ($data['forma_pagamento'] && $data['forma_pagamento'] !== 'Plano' ? " - {$data['forma_pagamento']}" : '') . ')');
+                $faltaDepois = max(0, $contratado - (float) $vinc->valor_pago);
+                $msgAbate = ' Abatido R$ ' . number_format($abate, 2, ',', '.') . ' do plano' . ($faltaDepois > 0.009 ? ' (restam R$ ' . number_format($faltaDepois, 2, ',', '.') . ').' : ' (plano quitado!).');
+            }
+        }
         // mensagem diferenciada
         $msg = 'Serviço realizado com sucesso!';
         $agMsg = $agFresh->fresh();
@@ -770,7 +797,25 @@ class AgendamentoController extends Controller
             $msg = 'Serviço realizado com desconto de R$ ' . number_format((float) $agMsg->valor_desconto, 2, ',', '.')
                 . '! Valor final R$ ' . number_format((float) $agMsg->total, 2, ',', '.') . ' lançado no caixa.';
         }
-        return redirect()->back()->with('success', $msg);
+        return redirect()->back()->with('success', $msg . $msgAbate);
+    }
+
+    public function cancelar(Request $request)
+    {
+        $agendamento = $this->getAgendamentoFromRoute($request);
+        // Realizado (já pago, com baixa no caixa) e já cancelado não podem ser cancelados.
+        // Cancelamento nunca movimenta o financeiro.
+        if (in_array($agendamento->status, ['realizado', 'cancelado'])) {
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => 'Agendamento não pode ser cancelado.'], 422);
+            }
+            return redirect()->back()->with('error', 'Agendamento não pode ser cancelado.');
+        }
+        $agendamento->update(['status' => 'cancelado']);
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json(['success' => true, 'message' => 'Agendamento cancelado. Movido para Cancelados.', 'id' => $agendamento->id, 'status' => 'cancelado']);
+        }
+        return redirect()->back()->with('success', 'Agendamento cancelado. Movido para a aba Cancelados.');
     }
 
     public function destroy(Request $request)
@@ -1139,5 +1184,52 @@ class AgendamentoController extends Controller
         'origem_id' => $agendamento->id,
         'user_id' => Auth::guard('web')->id(),
     ]);
+    }
+
+    /**
+     * Lança no Caixa o valor recebido que abate o débito de um plano
+     * (origem = vínculo do plano, para aparecer no relatório de planos).
+     */
+    private function registrarPagamentoPlanoNoCaixa(ClientePlano $cp, float $valor, string $descricao): void
+    {
+        $valor = round($valor, 2);
+        if ($valor <= 0) return;
+        $cp->loadMissing(['cliente']);
+        $barbeariaId = $cp->barbearia_id ?? $cp->cliente?->barbearia_id ?? $this->tenantId();
+        $dataStr = Carbon::now()->format('Y-m-d');
+
+        $caixa = Caixa::whereDate('data', $dataStr);
+        if ($barbeariaId) {
+            $caixa->where('barbearia_id', $barbeariaId);
+        } elseif ($this->isTenantContext()) {
+            $caixa->where('barbearia_id', $this->tenantId());
+        }
+        $caixa = $caixa->first();
+
+        if (!$caixa) {
+            $caixa = Caixa::create([
+                'barbearia_id' => $barbeariaId,
+                'data' => $dataStr,
+                'saldo_inicial' => 0,
+                'user_id_abertura' => Auth::guard('web')->id(),
+            ]);
+        }
+
+        if (!$caixa->fechado) {
+            $caixa->increment('total_entradas', $valor);
+            $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
+            $caixa->save();
+        }
+
+        CaixaMovimentacao::create([
+            'barbearia_id' => $caixa->barbearia_id,
+            'caixa_id' => $caixa->id,
+            'tipo' => 'entrada',
+            'valor' => $valor,
+            'descricao' => $descricao,
+            'origem_type' => ClientePlano::class,
+            'origem_id' => $cp->id,
+            'user_id' => Auth::guard('web')->id(),
+        ]);
     }
 }

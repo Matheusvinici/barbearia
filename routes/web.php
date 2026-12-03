@@ -113,13 +113,14 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
         Route::get('/agendamentos', [AgendamentoController::class, 'index'])->name('agendamentos.index');
         Route::post('/agendamentos', [AgendamentoController::class, 'store'])->name('agendamentos.store');
         Route::get('/agendamentos/create', [AgendamentoController::class, 'create'])->name('agendamentos.create');
+        Route::get('/agendamentos/horarios/disponiveis', [AgendamentoController::class, 'horariosDisponiveis'])->name('agendamentos.horarios');
         Route::get('/agendamentos/{agendamento}', [AgendamentoController::class, 'show'])->name('agendamentos.show');
         Route::get('/agendamentos/{agendamento}/edit', [AgendamentoController::class, 'edit'])->name('agendamentos.edit');
         Route::put('/agendamentos/{agendamento}', [AgendamentoController::class, 'update'])->name('agendamentos.update');
         Route::delete('/agendamentos/{agendamento}', [AgendamentoController::class, 'destroy'])->name('agendamentos.destroy');
         Route::put('/agendamentos/{agendamento}/confirmar', [AgendamentoController::class, 'confirmar'])->name('agendamentos.confirmar');
         Route::put('/agendamentos/{agendamento}/realizar', [AgendamentoController::class, 'realizar'])->name('agendamentos.realizar');
-        Route::get('/agendamentos/horarios/disponiveis', [AgendamentoController::class, 'horariosDisponiveis'])->name('agendamentos.horarios');
+        Route::put('/agendamentos/{agendamento}/cancelar', [AgendamentoController::class, 'cancelar'])->name('agendamentos.cancelar');
 
         Route::get('/bloqueios', [BloqueioController::class, 'index'])->name('bloqueios.index');
         Route::post('/bloqueios', [BloqueioController::class, 'store'])->name('bloqueios.store');
@@ -143,6 +144,8 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
 
         Route::get('/relatorios', [RelatorioController::class, 'index'])->name('relatorios.index');
         Route::get('/relatorios/faturamento', [RelatorioController::class, 'faturamento'])->name('relatorios.faturamento');
+        Route::get('/relatorios/planos', [RelatorioController::class, 'planos'])->name('relatorios.planos');
+        Route::get('/relatorios/previsao', [RelatorioController::class, 'previsao'])->name('relatorios.previsao');
         Route::get('/relatorios/servicos', [RelatorioController::class, 'servicos'])->name('relatorios.servicos');
         Route::get('/relatorios/faturamento/pdf', [RelatorioController::class, 'pdfFaturamento'])->name('relatorios.faturamento-pdf');
 
@@ -198,6 +201,7 @@ Route::middleware(['auth:web,barbeiro'])->group(function () {
             Route::get('/{clientesPlano}/edit', [ClientePlanoController::class, 'edit'])->name('edit');
             Route::put('/{clientesPlano}', [ClientePlanoController::class, 'update'])->name('update');
             Route::post('/{clientesPlano}/renovar', [ClientePlanoController::class, 'renew'])->name('renew');
+            Route::post('/{clientesPlano}/pagar', [ClientePlanoController::class, 'pagar'])->name('pagar');
             Route::delete('/{clientesPlano}', [ClientePlanoController::class, 'destroy'])->name('destroy');
         });
 
@@ -313,13 +317,14 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
         Route::get('/agendamentos', [AgendamentoController::class, 'index'])->name('agendamentos.index');
         Route::post('/agendamentos', [AgendamentoController::class, 'store'])->name('agendamentos.store');
         Route::get('/agendamentos/create', [AgendamentoController::class, 'create'])->name('agendamentos.create');
+        Route::get('/agendamentos/horarios/disponiveis', [AgendamentoController::class, 'horariosDisponiveis'])->name('agendamentos.horarios');
         Route::get('/agendamentos/{agendamento}', [AgendamentoController::class, 'show'])->name('agendamentos.show');
         Route::get('/agendamentos/{agendamento}/edit', [AgendamentoController::class, 'edit'])->name('agendamentos.edit');
         Route::put('/agendamentos/{agendamento}', [AgendamentoController::class, 'update'])->name('agendamentos.update');
         Route::delete('/agendamentos/{agendamento}', [AgendamentoController::class, 'destroy'])->name('agendamentos.destroy');
         Route::put('/agendamentos/{agendamento}/confirmar', [AgendamentoController::class, 'confirmar'])->name('agendamentos.confirmar');
         Route::put('/agendamentos/{agendamento}/realizar', [AgendamentoController::class, 'realizar'])->name('agendamentos.realizar');
-        Route::get('/agendamentos/horarios/disponiveis', [AgendamentoController::class, 'horariosDisponiveis'])->name('agendamentos.horarios');
+        Route::put('/agendamentos/{agendamento}/cancelar', [AgendamentoController::class, 'cancelar'])->name('agendamentos.cancelar');
 
         Route::get('/bloqueios', [BloqueioController::class, 'index'])->name('bloqueios.index');
         Route::post('/bloqueios', [BloqueioController::class, 'store'])->name('bloqueios.store');
@@ -343,6 +348,8 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
 
         Route::get('/relatorios', [RelatorioController::class, 'index'])->name('relatorios.index');
         Route::get('/relatorios/faturamento', [RelatorioController::class, 'faturamento'])->name('relatorios.faturamento');
+        Route::get('/relatorios/planos', [RelatorioController::class, 'planos'])->name('relatorios.planos');
+        Route::get('/relatorios/previsao', [RelatorioController::class, 'previsao'])->name('relatorios.previsao');
         Route::get('/relatorios/servicos', [RelatorioController::class, 'servicos'])->name('relatorios.servicos');
         Route::get('/relatorios/faturamento/pdf', [RelatorioController::class, 'pdfFaturamento'])->name('relatorios.faturamento-pdf');
 
@@ -391,6 +398,7 @@ Route::prefix('{barbearia:slug}')->middleware(['tenant'])->name('tenant.')->grou
             Route::get('/{clientesPlano}/edit', [ClientePlanoController::class, 'edit'])->name('edit');
             Route::put('/{clientesPlano}', [ClientePlanoController::class, 'update'])->name('update');
             Route::post('/{clientesPlano}/renovar', [ClientePlanoController::class, 'renew'])->name('renew');
+            Route::post('/{clientesPlano}/pagar', [ClientePlanoController::class, 'pagar'])->name('pagar');
             Route::delete('/{clientesPlano}', [ClientePlanoController::class, 'destroy'])->name('destroy');
         });
 

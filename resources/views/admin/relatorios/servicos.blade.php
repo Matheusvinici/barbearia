@@ -13,6 +13,7 @@
 @endsection
 
 @section('content')
+@include('admin.relatorios._hub')
 <section class="stats-grid">
     <div class="stat-card fade-in d1">
         <div class="stat-top">

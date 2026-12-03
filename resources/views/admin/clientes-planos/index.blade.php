@@ -119,13 +119,15 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                         else $badgeVal = '<span class="badge bg-success">Até '.$validade->format('d/m/Y').'</span>';
                     } else $badgeVal = '<span class="badge bg-secondary">Sem validade</span>';
                     $editRoute = $slug ? route('tenant.admin.clientes-planos.edit', [$slug, $v]) : route('admin.clientes-planos.edit', $v);
-                    $delRoute = $slug ? route('tenant.admin.clientes-planos.destroy', [$slug, $v]) : route('admin.clientes-planos.destroy', $v);
                     $renewRoute = $slug ? route('tenant.admin.clientes-planos.renew', [$slug, $v]) : route('admin.clientes-planos.renew', $v);
                     $histRoute = $slug ? route('tenant.admin.clientes-planos.historico', [$slug, $v->cliente_id]) : route('admin.clientes-planos.historico', $v->cliente_id);
                     $validadeStr = ($v->vencimento ?? $v->data_fim)?->format('Y-m-d') ?? '';
                     $inicioStr = $v->data_inicio?->format('Y-m-d') ?? '';
                     $saldo = $v->saldo;
                     $temBonus = collect($v->getBonusQuotasArray())->sum() > 0;
+                    $pagarRoute = $slug ? route('tenant.admin.clientes-planos.pagar', [$slug, $v]) : route('admin.clientes-planos.pagar', $v);
+                    $contratado = (float) ($v->valor_total ?? $v->plano->valor ?? 0);
+                    $falta = max(0, $contratado - (float) ($v->valor_pago ?? 0));
                 @endphp
                 <tr>
                     <td>
@@ -165,20 +167,50 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                     </td>
                     <td>{!! $badgeVal !!} @if($dias!==null && !$v->expirado)<br><small class="text-muted">{{ $dias }} dia(s) restantes</small>@endif</td>
                     <td>
-                        @if($v->pago)
-                            <span class="badge bg-success">Pago @if($v->pago_em) {{ $v->pago_em->format('d/m/Y H:i') }} @endif</span>
-                            @if($v->valor_pago)<br><small class="text-muted">R$ {{ number_format($v->valor_pago, 2, ',', '.') }} {{ $v->forma_pagamento ? '('.$v->forma_pagamento.')' : '' }}</small>@endif
-                            @if($v->caixaMovimentacoes->count())
-                                <br><small class="text-success"><i class="fas fa-cash-register"></i> Caixa {{ $v->caixaMovimentacoes->first()->caixa?->data?->format('d/m/Y') ?? '' }} · #{{ $v->caixaMovimentacoes->first()->caixa_id }}</small>
-                            @else
-                                <br><small class="text-muted"><i class="fas fa-cash-register"></i> sem mov. no caixa</small>
-                            @endif
+                        @php
+                            $pagoValor = (float) ($v->valor_pago ?? 0);
+                            $badgePgto = $falta <= 0.009
+                                ? '<span class="badge bg-success">✓ Pago</span>'
+                                : ($pagoValor > 0.009
+                                    ? '<span class="badge bg-warning text-dark">Parcial</span>'
+                                    : '<span class="badge bg-danger">Pendente</span>');
+                        @endphp
+                        {!! $badgePgto !!}
+                        <br><small class="text-muted">R$ {{ number_format($pagoValor, 2, ',', '.') }}/R$ {{ number_format($contratado, 2, ',', '.') }}</small>
+                        @if($falta > 0.009)
+                            <br><strong class="text-danger" style="font-size:12px">Falta R$ {{ number_format($falta, 2, ',', '.') }}</strong>
+                            <div class="pagar-btns">
+                                <button type="button" class="btn btn-sm btn-success btn-pagar"
+                                    title="Receber valor (parcial ou total — cada pagamento entra no Caixa)"
+                                    data-cliente="{{ $v->cliente->nome }}"
+                                    data-plano="{{ $v->plano->nome }}"
+                                    data-total="{{ $contratado }}"
+                                    data-pago="{{ $pagoValor }}"
+                                    data-falta="{{ $falta }}"
+                                    data-pagar-url="{{ $pagarRoute }}">
+                                    <i class="fas fa-hand-holding-usd"></i> Receber
+                                </button>
+                                <form action="{{ $pagarRoute }}" method="POST" class="d-inline" onsubmit="return confirmarQuitacao(this, '{{ addslashes($v->cliente->nome) }}', '{{ number_format($falta, 2, ',', '.') }}')">
+                                    @csrf
+                                    <input type="hidden" name="valor" value="{{ number_format($falta, 2, '.', '') }}">
+                                    <input type="hidden" name="forma_pagamento" value="{{ $v->forma_pagamento ?: 'Dinheiro' }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-success" title="Quitar tudo de uma vez (R$ {{ number_format($falta, 2, ',', '.') }})">
+                                        <i class="fas fa-check"></i> Quitar
+                                    </button>
+                                </form>
+                            </div>
                         @else
-                            <span class="badge bg-warning text-dark">Pendente</span><br><small class="text-muted">ao marcar pago, lança no Caixa</small>
+                            @if($v->pago_em)<br><small class="text-muted">{{ $v->pago_em->format('d/m/Y H:i') }}</small>@endif
+                        @endif
+                        @if($v->forma_pagamento)<br><small class="badge bg-light text-dark border mt-1">{{ $v->forma_pagamento }}</small>@endif
+                        @if($v->caixaMovimentacoes->count())
+                            <br><small class="text-success"><i class="fas fa-cash-register"></i> Caixa {{ $v->caixaMovimentacoes->first()->caixa?->data?->format('d/m/Y') ?? '' }} · #{{ $v->caixaMovimentacoes->first()->caixa_id }}</small>
+                        @else
+                            <br><small class="text-muted"><i class="fas fa-cash-register"></i> sem mov. no caixa</small>
                         @endif
                     </td>
                     <td>
-                        <div class="d-flex flex-wrap gap-1">
+                        <div class="d-flex flex-wrap gap-1 acoes-planos">
                             <button type="button" class="btn btn-sm btn-success btn-renovar"
                                 title="Renovar: encerra atual, cria novo período (nova data / trocar plano). Cotas restantes podem ser somadas."
                                 data-id="{{ $v->id }}"
@@ -202,7 +234,6 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
                                 <i class="fas fa-history"></i> Histórico
                             </button>
                             <a href="{{ $editRoute }}" class="btn btn-sm btn-warning" title="Editar"><i class="fas fa-edit"></i></a>
-                            <button onclick="confirmarExclusao('{{ $delRoute }}')" class="btn btn-sm btn-danger" title="Excluir"><i class="fas fa-trash"></i></button>
                         </div>
                     </td>
                 </tr>
@@ -295,6 +326,48 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
     </div>
 </div>
 
+{{-- Modal Pagar (total ou parcial) --}}
+<div class="modal fade" id="modalPagar" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form id="formPagar" method="POST" action="">
+            @csrf
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title"><i class="fas fa-dollar-sign"></i> Pagar plano — <span id="pagarClienteNome"></span></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-info small mb-3" id="pagarResumo"></div>
+                    <div class="row">
+                        <div class="col-6 mb-3">
+                            <label class="form-label">Valor a pagar R$ *</label>
+                            <input type="number" step="0.01" min="0.01" name="valor" id="pagarValor" class="form-control" required>
+                            <small class="text-muted">Pode ser parcial — cada pagamento entra no Caixa.</small>
+                        </div>
+                        <div class="col-6 mb-3">
+                            <label class="form-label">Forma pagamento</label>
+                            <select name="forma_pagamento" id="pagarForma" class="form-control">
+                                <option value="">Selecione...</option>
+                                <option value="Dinheiro">Dinheiro</option>
+                                <option value="Pix">Pix</option>
+                                <option value="Cartão de Crédito">Cartão de Crédito</option>
+                                <option value="Cartão de Débito">Cartão de Débito</option>
+                                <option value="Boleto">Boleto</option>
+                                <option value="Outro">Outro</option>
+                            </select>
+                        </div>
+                    </div>
+                    <small class="text-muted">Ao quitar o total, o vínculo passa a <strong>Pago</strong> automaticamente.</small>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary"><i class="fas fa-dollar-sign"></i> Confirmar pagamento</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
 {{-- Modal Histórico do Cliente --}}
 <div class="modal fade" id="modalHistorico" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
@@ -313,11 +386,35 @@ $livewireTenantIds = $__tenantLive?->tenantTreeIds() ?? [];
     </div>
 </div>
 
+@push('styles')
+<style>
+.pagar-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.pagar-btns .btn { flex: 1 1 auto; white-space: nowrap; }
+.acoes-planos .btn { white-space: nowrap; }
+@media (max-width: 768px) {
+    .pagar-btns { flex-direction: column; }
+    .pagar-btns .btn, .pagar-btns form { width: 100%; }
+    .pagar-btns form .btn { width: 100%; }
+    .acoes-planos { flex-direction: column; align-items: stretch; }
+    .acoes-planos .btn, .acoes-planos a.btn { width: 100%; justify-content: center; }
+}
+</style>
+@endpush
+
 @push('scripts')
 <script>
-function confirmarExclusao(url) {
-    Swal.fire({ title: 'Confirmar exclusão?', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonText: 'Cancelar', confirmButtonText: 'Sim, excluir!' })
-    .then((r) => { if(r.isConfirmed) $.ajax({ url, method: 'DELETE', data: { _token: '{{ csrf_token() }}' }, success: () => location.reload() }); });
+function confirmarQuitacao(form, nome, valor) {
+    if (typeof Swal === 'undefined') return confirm('Quitar R$ ' + valor + ' de ' + nome + '?');
+    Swal.fire({
+        title: 'Quitar plano?',
+        html: 'Confirmar quitação de <strong>R$ ' + valor + '</strong> de <strong>' + nome + '</strong>?<br><small class="text-muted">O valor entra no Caixa.</small>',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#198754',
+        cancelButtonText: 'Voltar',
+        confirmButtonText: 'Sim, quitar'
+    }).then((r) => { if (r.isConfirmed) form.submit(); });
+    return false;
 }
 function toggleCotas(id){ var el=document.getElementById('cotas-'+id); if(el) el.style.display = el.style.display==='none'?'block':'none'; }
 var planosQuotas = @json($planos->load('quotas.servico')->mapWithKeys(fn($p)=>[$p->id => $p->quotas->map(fn($q)=>['servico'=>$q->servico->nome,'qtd'=>$q->quantidade])->values()]));
@@ -486,8 +583,23 @@ async function abrirHistorico(clienteNome, url){
         document.getElementById('histBody').innerHTML = html;
     }catch(e){ document.getElementById('histBody').innerHTML = '<div class="text-danger text-center py-4">Erro ao carregar histórico.</div>'; }
 }
+function abrirPagar(btn){
+    const form = document.getElementById('formPagar');
+    form.action = btn.dataset.pagarUrl || '';
+    document.getElementById('pagarClienteNome').textContent = (btn.dataset.cliente || '') + ' (' + (btn.dataset.plano || '') + ')';
+    const total = parseFloat(btn.dataset.total || 0), pago = parseFloat(btn.dataset.pago || 0), falta = parseFloat(btn.dataset.falta || 0);
+    const fmt = v => 'R$ ' + Number(v || 0).toFixed(2).replace('.', ',');
+    document.getElementById('pagarResumo').innerHTML = `Total contratado: <strong>${fmt(total)}</strong> · já pago: <strong>${fmt(pago)}</strong> · <strong>falta ${fmt(falta)}</strong> — pode pagar tudo ou uma parte; cada pagamento entra no Caixa.`;
+    document.getElementById('pagarValor').value = falta ? falta.toFixed(2) : '';
+    document.getElementById('pagarValor').max = falta ? falta.toFixed(2) : '';
+    const el = document.getElementById('modalPagar');
+    if(window.bootstrap && bootstrap.Modal){ (bootstrap.Modal.getOrCreateInstance ? bootstrap.Modal.getOrCreateInstance(el) : new bootstrap.Modal(el)).show(); }
+    else if(window.$ && $.fn && $.fn.modal){ $('#modalPagar').modal('show'); }
+}
 // Delegação: funciona mesmo com Livewire / paginação
 document.addEventListener('click', function(e){
+    const btnP = e.target.closest ? e.target.closest('.btn-pagar') : null;
+    if(btnP){ e.preventDefault(); abrirPagar(btnP); return; }
     const btnH = e.target.closest ? e.target.closest('.btn-historico') : null;
     if(btnH){ e.preventDefault(); abrirHistorico(btnH.dataset.cliente, btnH.dataset.historicoUrl); return; }
     const btn = e.target.closest ? e.target.closest('.btn-renovar') : null;
