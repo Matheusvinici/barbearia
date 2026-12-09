@@ -459,7 +459,7 @@ foreach ($agendamentos as $a) {
                             <div class="client-cell">
                                 <div class="client-avatar {{ $avClass }}">{{ $initials }}</div>
                                 <div style="min-width:0;flex:1">
-                                    <div class="client-name">{{ $agendamento->cliente->nome }} @if($temPlano)<span class="badge-c gold" style="font-size:10px;padding:1px 6px;margin-left:4px;background:var(--accent-glow);color:var(--accent);border-radius:6px;font-weight:700;" title="{{ $planoInfo->plano->nome ?? 'Plano' }}">📦 {{ $planoInfo->plano->nome ?? 'Plano' }}</span>@endif @if($agendamento->encaixe)<span style="font-size:9px;font-weight:800;background:var(--accent-glow);color:var(--accent);padding:1px 6px;margin-left:4px;border-radius:6px;border:1px dashed var(--accent);" title="Encaixe">🔀 Encaixe</span>@endif</div>
+                                    <div class="client-name">{{ $agendamento->cliente->nome }} @if($temPlano)<span class="badge-c gold" style="font-size:10px;padding:1px 6px;margin-left:4px;background:var(--accent-glow);color:var(--accent);border-radius:6px;font-weight:700;" title="{{ $planoInfo->plano->nome ?? 'Plano' }}">📦 {{ $planoInfo->plano->nome ?? 'Plano' }}</span>@endif @if($agendamento->encaixe)<span style="font-size:9px;font-weight:800;background:var(--accent-glow);color:var(--accent);padding:1px 6px;margin-left:4px;border-radius:6px;border:1px dashed var(--accent);" title="Encaixe">🔀 Encaixe</span>@endif @if($agendamento->bonificado)<span class="badge bg-warning text-dark" style="font-size:10px;padding:2px 6px;margin-left:4px;border-radius:6px;font-weight:700;" title="Bonificado — sem lançamento no financeiro">🎁 Bonificado</span>@endif</div>
                                     <div class="client-meta"><svg class="icon icon-sm"><use href="#i-call"/></svg>{{ $agendamento->cliente->telefone }}</div>
                                     @if($temPlano && $resumo)
                                     <div class="small" style="font-size:11px;line-height:1.3;margin-top:3px;color:var(--text-muted)">📋 {{ $planoInfo->plano->nome ?? '' }} · {{ $planoInfo->total_restante }}/{{ $planoInfo->total_contratada }} restantes</div>
@@ -470,7 +470,7 @@ foreach ($agendamentos as $a) {
                         <td data-label="Serviços">
                             <div class="service-cell">
                                 <div class="svc-name">{{ $serviceNames }}</div>
-                                <div class="svc-meta">{{ $serviceMeta }} · R$ {{ number_format($agendamento->total ?? 0, 2, ',', '.') }}</div>
+                                <div class="svc-meta">{{ $serviceMeta }} · R$ {{ number_format($agendamento->total ?? 0, 2, ',', '.') }} @if($agendamento->bonificado)<span class="badge bg-warning text-dark" style="font-size:9px;padding:1px 5px;margin-left:4px;">🎁 sem financeiro</span>@endif</div>
                                 @if($temPlano && $resumo)
                                     <div style="margin-top:6px;display:flex;flex-direction:column;gap:3px">
                                     @foreach($resumo['servicos_status'] as $st)
@@ -676,6 +676,13 @@ foreach ($agendamentos as $a) {
                             <small class="text-muted">Digite o desconto — o valor final é o que será lançado no Caixa/Financeiro.</small>
                         </div>
                     </div>
+                    <div class="mb-3 p-2 border rounded bg-light" style="border-style:dashed !important">
+                        <div class="form-check">
+                            <input type="checkbox" name="bonificado" value="1" id="realizarBonificado" class="form-check-input" onchange="toggleBonificado(this.checked)">
+                            <label for="realizarBonificado" class="form-check-label fw-semibold">🎁 Bonificado (cortesia — não entra no financeiro)</label>
+                        </div>
+                        <small class="text-muted" id="realizarBonificadoHint">Ao marcar, a baixa é feita como Bonificado, zera o valor e não lança no Caixa nem consome cota do plano.</small>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Forma de Pagamento *</label>
                         <select name="forma_pagamento" id="realizarForma" class="form-control" required>
@@ -686,6 +693,7 @@ foreach ($agendamentos as $a) {
                             <option value="Pix">Pix</option>
                             <option value="Boleto">Boleto</option>
                             <option value="Plano">Plano</option>
+                            <option value="Bonificado">Bonificado</option>
                         </select>
                     </div>
                     <div class="mb-3" id="realizarUsarPlanoWrap" style="display:none">
@@ -962,8 +970,33 @@ function toggleDescontoFields(cb){
     if(!cb || !cb.checked){ if(getEl('realizarValorDesconto')) getEl('realizarValorDesconto').value = 0; }
     atualizarDescontoFinal();
 }
+function toggleBonificado(on){
+    var forma = getEl('realizarForma');
+    var descWrap = getEl('realizarDescontoWrap');
+    var planoWrap = getEl('realizarUsarPlanoWrap');
+    var abateWrap = getEl('realizarAbateWrap');
+    var planoInfo = getEl('realizarPlanoInfo');
+    if(on){
+        if(forma) forma.value = 'Bonificado';
+        if(descWrap) descWrap.style.display = 'none';
+        if(planoWrap) planoWrap.style.display = 'none';
+        if(abateWrap) abateWrap.style.display = 'none';
+        if(planoInfo) planoInfo.style.display = 'none';
+        if(getEl('realizarUsarPlano')) getEl('realizarUsarPlano').checked = false;
+        if(getEl('realizarDesconto')) getEl('realizarDesconto').checked = false;
+        if(getEl('realizarValorDesconto')) getEl('realizarValorDesconto').value = 0;
+        if(getEl('realizarValorAbate')) getEl('realizarValorAbate').value = 0;
+        if(getEl('realizarValorFinal')) getEl('realizarValorFinal').value = fmtMoeda(0);
+        if(getEl('realizarInfo')) getEl('realizarInfo').innerHTML = getEl('realizarInfo').textContent + ' <span class="badge bg-warning text-dark">🎁 Bonificado — sem financeiro</span>';
+    } else {
+        if(forma && forma.value === 'Bonificado') forma.value = '';
+        if(descWrap) descWrap.style.display = '';
+        atualizarDescontoFinal();
+    }
+}
 function abrirModalRealizar(btn, nome, hora) {
     getEl('realizarInfo').textContent = 'Realizar serviço de ' + nome + ' às ' + hora + '?';
+    if(getEl('realizarBonificado')) getEl('realizarBonificado').checked = false;
     getEl('formRealizar').action = btn.dataset.action;
     getEl('realizarPlanoInfo').style.display='none';
     getEl('realizarPlanoInfo').innerHTML='';
@@ -1078,6 +1111,8 @@ function showRealizarPlano(info){
 document.addEventListener('DOMContentLoaded', function(){
     if(getEl('realizarUsarPlano')) getEl('realizarUsarPlano').addEventListener('change', function(){ atualizarDescontoFinal(); toggleAbate(); });
     if(getEl('realizarForma')) getEl('realizarForma').addEventListener('change', function(){
+        if (this.value==='Bonificado') { if(getEl('realizarBonificado')) getEl('realizarBonificado').checked = true; toggleBonificado(true); return; }
+        if(getEl('realizarBonificado') && getEl('realizarBonificado').checked){ getEl('realizarBonificado').checked = false; toggleBonificado(false); }
         if (this.value==='Plano' && currentRealizarPlano && getEl('realizarUsarPlano')) getEl('realizarUsarPlano').checked = true;
         if (this.value==='Plano') { if(getEl('realizarDesconto')) getEl('realizarDesconto').checked = false; if(getEl('realizarDescontoFields')) getEl('realizarDescontoFields').style.display='none'; }
         atualizarDescontoFinal();

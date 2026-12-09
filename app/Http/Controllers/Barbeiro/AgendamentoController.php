@@ -83,7 +83,35 @@ class AgendamentoController extends Controller
             'desconto' => 'nullable|boolean',
             'valor_desconto' => 'nullable|numeric|min:0',
             'valor_abate' => 'nullable|numeric|min:0',
+            'bonificado' => 'nullable|boolean',
         ]);
+        $ehBonificado = $request->boolean('bonificado') || (($data['forma_pagamento'] ?? null) === 'Bonificado');
+        if ($ehBonificado) {
+            $totalOriginal = (float) $agendamento->total;
+            $agendamento->update([
+                'status' => 'realizado',
+                'forma_pagamento' => 'Bonificado',
+                'bonificado' => true,
+                'usar_plano' => false,
+                'cliente_plano_id' => null,
+                'desconto' => false,
+                'valor_desconto' => 0,
+                'total_original' => $totalOriginal,
+                'total' => 0,
+            ]);
+            ClientePlanoUso::where('agendamento_id', $agendamento->id)->delete();
+            $mov = CaixaMovimentacao::where('origem_type', Agendamento::class)->where('origem_id', $agendamento->id)->first();
+            if ($mov) {
+                $caixa = $mov->caixa;
+                if ($caixa && !$caixa->fechado) {
+                    $caixa->decrement('total_entradas', (float) $mov->valor);
+                    $caixa->saldo_final = $caixa->saldo_inicial + $caixa->total_entradas - $caixa->total_saidas;
+                    $caixa->save();
+                }
+                $mov->delete();
+            }
+            return redirect()->back()->with('success', 'Serviço realizado como Bonificado (sem lançamento no financeiro).');
+        }
         $usarPlano = $request->boolean('usar_plano', $agendamento->usar_plano);
         if (($data['forma_pagamento'] ?? null) === 'Plano') $usarPlano = true;
         $querDesconto = $request->boolean('desconto');
@@ -95,6 +123,7 @@ class AgendamentoController extends Controller
         $agendamento->update([
             'status' => 'realizado',
             'forma_pagamento' => $data['forma_pagamento'],
+            'bonificado' => false,
             'usar_plano' => $usarPlano,
             'cliente_plano_id' => $usarPlano ? $clientePlanoId : $agendamento->cliente_plano_id,
         ]);
@@ -200,6 +229,7 @@ class AgendamentoController extends Controller
 
     private function registrarUsoPlano(Agendamento $ag)
     {
+        if ((bool) ($ag->bonificado ?? false)) return;
         $ag->load(['cliente.planos.plano.quotas', 'cliente.planos.usos', 'servicos', 'clientePlano.plano.quotas', 'clientePlano.usos']);
         $cp = $ag->clientePlano ?? $ag->cliente?->planos?->where('ativo', true)->first();
         if (!$cp) return;
@@ -219,6 +249,7 @@ class AgendamentoController extends Controller
 
     private function registrarNoCaixa(Agendamento $agendamento, ?float $valorOverride = null, ?string $descricaoOverride = null)
     {
+        if ((bool) ($agendamento->bonificado ?? false)) return;
         $valor = $valorOverride ?? (float) $agendamento->total;
         if ($valor <= 0) return;
         $descricao = $descricaoOverride ?? "Serviço realizado por {$agendamento->barbeiro->nome} - {$agendamento->cliente->nome}";
