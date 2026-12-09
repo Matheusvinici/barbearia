@@ -22,6 +22,7 @@ class Agendamento extends Model
         'total_original',
         'desconto',
         'valor_desconto',
+        'bonificado',
         'forma_pagamento',
         'observacoes',
         'usar_plano',
@@ -45,10 +46,11 @@ class Agendamento extends Model
             'total_original' => 'decimal:2',
             'valor_desconto' => 'decimal:2',
             'desconto' => 'boolean',
+            'bonificado' => 'boolean',
         ];
     }
 
-    const FORMAS_PAGAMENTO = ['Dinheiro', 'Cartão de Crédito', 'Cartão de Débito', 'Pix', 'Outro'];
+    const FORMAS_PAGAMENTO = ['Dinheiro', 'Cartão de Crédito', 'Cartão de Débito', 'Pix', 'Bonificado', 'Outro'];
 
     public function barbeiro()
     {

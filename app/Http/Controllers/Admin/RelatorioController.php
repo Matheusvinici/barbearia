@@ -300,6 +300,9 @@ class RelatorioController extends Controller
 
         $servicos = Servico::withCount(['agendamentos' => function ($q) use ($dataInicio, $dataFim) {
             $q->where('status', 'realizado')
+              ->where(function ($qq) {
+                  $qq->where('bonificado', false)->orWhereNull('bonificado');
+              })
               ->whereDate('data', '>=', $dataInicio)
               ->whereDate('data', '<=', $dataFim);
         }]);

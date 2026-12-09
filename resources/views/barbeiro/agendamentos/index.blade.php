@@ -65,6 +65,7 @@
                         </td>
                         <td data-label="Status">
                             <span class="badge-c {{ $statusClass }}">{{ ucfirst($ag->status) }}</span>
+                            @if($ag->bonificado)<div style="margin-top:4px;"><span class="badge bg-warning text-dark" style="font-size:10px;">🎁 Bonificado</span></div>@endif
                         </td>
                         <td data-label="Valor" class="value-cell">
                             R$ {{ number_format($ag->total ?? 0, 2, ',', '.') }}
@@ -144,6 +145,12 @@
                             <small class="text-muted">O valor final é o que será lançado no Caixa.</small>
                         </div>
                     </div>
+                    <div class="mb-3 p-2 border rounded bg-light" style="border-style:dashed !important">
+                        <div class="form-check">
+                            <input type="checkbox" name="bonificado" value="1" id="realizarBonificadoB" class="form-check-input" onchange="toggleBonificadoB(this.checked)">
+                            <label for="realizarBonificadoB" class="form-check-label fw-semibold">🎁 Bonificado (cortesia — não entra no financeiro)</label>
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Forma de Pagamento</label>
                         <select name="forma_pagamento" id="realizarFormaB" class="form-control" required>
@@ -154,6 +161,7 @@
                             <option value="Pix">Pix</option>
                             <option value="Boleto">Boleto</option>
                             <option value="Plano">Plano</option>
+                            <option value="Bonificado">Bonificado</option>
                         </select>
                     </div>
                     <div class="mb-3 p-2 border rounded bg-light">
@@ -244,6 +252,11 @@ function atualizarDescontoFinalB(){
     const desc = parseFloat(document.getElementById('realizarValorDescontoB')?.value || 0);
     document.getElementById('realizarValorFinalB').value = fmtMoedaB(Math.max(0, base - (isNaN(desc) ? 0 : desc)));
 }
+function toggleBonificadoB(on){
+    var forma = document.getElementById('realizarFormaB');
+    if(on){ if(forma) forma.value = 'Bonificado'; }
+    else { if(forma && forma.value === 'Bonificado') forma.value = ''; }
+}
 function abrirModalRealizar(btn, nome, hora) {
     document.getElementById('realizarInfo').textContent = 'Realizar serviço de ' + nome + ' às ' + hora + '?';
     document.getElementById('formRealizar').action = btn.dataset.action;
@@ -253,6 +266,7 @@ function abrirModalRealizar(btn, nome, hora) {
     document.getElementById('realizarDescontoB').checked = false;
     document.getElementById('realizarDescontoFieldsB').style.display = 'none';
     document.getElementById('realizarValorDescontoB').value = 0;
+    if(document.getElementById('realizarBonificadoB')) document.getElementById('realizarBonificadoB').checked = false;
     atualizarDescontoFinalB();
     new bootstrap.Modal(document.getElementById('modalRealizar')).show();
 }
@@ -263,6 +277,8 @@ document.getElementById('realizarDescontoB')?.addEventListener('change', functio
 });
 document.getElementById('realizarValorDescontoB')?.addEventListener('input', atualizarDescontoFinalB);
 document.getElementById('realizarFormaB')?.addEventListener('change', function(){
+    if(this.value === 'Bonificado'){ document.getElementById('realizarBonificadoB').checked = true; return; }
+    if(document.getElementById('realizarBonificadoB')?.checked){ document.getElementById('realizarBonificadoB').checked = false; }
     if(this.value === 'Plano'){
         document.getElementById('realizarDescontoB').checked = false;
         document.getElementById('realizarDescontoFieldsB').style.display = 'none';

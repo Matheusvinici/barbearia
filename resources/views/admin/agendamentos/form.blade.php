@@ -91,10 +91,17 @@
                     <label>Forma de Pagamento</label>
                     <select name="forma_pagamento" class="form-control" id="formaPagamentoEdit">
                         <option value="">Selecione...</option>
-                        @foreach(['Dinheiro','Cartão de Crédito','Cartão de Débito','Pix','Boleto','Plano'] as $fp)
+                        @foreach(['Dinheiro','Cartão de Crédito','Cartão de Débito','Pix','Boleto','Plano','Bonificado'] as $fp)
                         <option value="{{ $fp }}" {{ $agendamento->forma_pagamento == $fp ? 'selected' : '' }}>{{ $fp }}</option>
                         @endforeach
                     </select>
+                </div>
+                <div class="col-md-8 mb-3">
+                    <div class="form-check mt-4 p-2 border rounded bg-light" style="border-style:dashed !important">
+                        <input class="form-check-input" type="checkbox" name="bonificado" value="1" id="bonificadoEdit" {{ $agendamento->bonificado ? 'checked' : '' }}>
+                        <label class="form-check-label fw-semibold" for="bonificadoEdit">🎁 Bonificado (cortesia — não entra no financeiro)</label>
+                        <small class="d-block text-muted">Ao salvar como realizado + bonificado, zera o valor e não lança no Caixa nem consome cota.</small>
+                    </div>
                 </div>
                 <div class="col-md-8 mb-3">
                     <div class="form-check mt-4">
@@ -165,6 +172,11 @@ document.addEventListener('DOMContentLoaded', function(){
     document.querySelectorAll('input[name="servico_ids[]"]').forEach(function(cb){ cb.addEventListener('change', atualizarDescontoEdit); });
     var d = document.getElementById('valorDescontoEdit'); if(d) d.addEventListener('input', atualizarDescontoEdit);
     var u = document.getElementById('usarPlano'); if(u) u.addEventListener('change', atualizarDescontoEdit);
+    var f = document.getElementById('formaPagamentoEdit'); var b = document.getElementById('bonificadoEdit');
+    if(f && b){
+        f.addEventListener('change', function(){ if(this.value === 'Bonificado'){ b.checked = true; } });
+        b.addEventListener('change', function(){ if(this.checked && f) f.value = 'Bonificado'; });
+    }
 });
 </script>
 @endsection
