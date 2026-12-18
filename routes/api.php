@@ -2,6 +2,9 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Bot\WebhookController;
+use App\Http\Controllers\Bot\WhatsappController;
+
+Route::post('/whatsapp/webhook', [WhatsappController::class, 'webhook'])->name('whatsapp.webhook');
 
 Route::prefix('bot')->group(function () {
     Route::get('/barbeiros', [WebhookController::class, 'barbeiros']);

@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'twilio' => [
+        'sid' => env('TWILIO_SID'),
+        'token' => env('TWILIO_TOKEN'),
+        'from' => env('TWILIO_WHATSAPP_FROM'), // ex: whatsapp:+14155238886
+        'verify_signature' => env('TWILIO_VERIFY_SIGNATURE', true),
+    ],
+
 ];

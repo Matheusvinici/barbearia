@@ -8,12 +8,11 @@ use App\Models\Barbeiro;
 use App\Models\Servico;
 use App\Models\Cliente;
 use App\Models\Agendamento;
-use App\Models\BloqueioAgenda;
 use App\Models\Configuracao;
-use App\Notifications\NovoAgendamentoBot;
+use App\Services\AgendamentoBotService;
+use App\Services\DisponibilidadeService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Notification;
 use App\Notifications\LembreteAgendamento;
 
 class WebhookController extends Controller
@@ -40,127 +39,26 @@ class WebhookController extends Controller
         return response()->json($servicos);
     }
 
-    public function horarios(Request $request)
+    public function horarios(Request $request, DisponibilidadeService $disponibilidade)
     {
         $request->validate([
             'barbeiro_id' => 'required|exists:barbeiros,id',
             'data' => 'required|date_format:Y-m-d',
         ]);
 
-        $barbeiroId = $request->barbeiro_id;
-        $data = $request->data;
-
-        $agendamentos = Agendamento::where('barbeiro_id', $barbeiroId)
-            ->whereDate('data', $data)
-            ->whereNotIn('status', ['cancelado', 'ausente'])
-            ->get(['hora_inicio', 'hora_fim']);
-
-        $bloqueios = BloqueioAgenda::where('barbeiro_id', $barbeiroId)
-            ->whereDate('data', $data)
-            ->get(['hora_inicio', 'hora_fim']);
-
-        $diaSemana = Carbon::parse($request->data)->dayOfWeek;
-        $barbeiro = Barbeiro::with('horarios')->find($barbeiroId);
-        $horariosBarbeiro = $barbeiro?->horarios->where('ativo', true);
-        $periodos = $horariosBarbeiro?->where('dia_semana', $diaSemana);
-
-        $faixas = [];
-        if ($periodos && $periodos->isNotEmpty()) {
-            foreach ($periodos as $p) {
-                $faixas[] = ['inicio' => $p->hora_inicio, 'fim' => $p->hora_fim];
-            }
-        } elseif ($horariosBarbeiro && $horariosBarbeiro->isNotEmpty()) {
-            return response()->json([]);
-        } else {
-            $faixas[] = [
-                'inicio' => Configuracao::get('horario_abertura', '08:00'),
-                'fim' => Configuracao::get('horario_fechamento', '18:00'),
-            ];
-        }
-
-        $intervalo = (int) Configuracao::get('intervalo_minutos', '30');
-
-        $agora = Carbon::now();
-        $hoje = $agora->format('Y-m-d');
-
-        $horarios = [];
-        foreach ($faixas as $faixa) {
-            $inicio = Carbon::parse($data . ' ' . $faixa['inicio']);
-            $fim = Carbon::parse($data . ' ' . $faixa['fim']);
-
-            while ($inicio < $fim) {
-                if ($data === $hoje && $inicio <= $agora) {
-                    $inicio->addMinutes($intervalo);
-                    continue;
-                }
-                $fimSlot = $inicio->copy()->addMinutes($intervalo);
-                $disponivel = true;
-
-                foreach ($agendamentos as $ag) {
-                    $agInicio = Carbon::parse($data . ' ' . $ag->hora_inicio->format('H:i'));
-                    $agFim = Carbon::parse($data . ' ' . $ag->hora_fim->format('H:i'));
-                    if ($inicio < $agFim && $fimSlot > $agInicio) {
-                        $disponivel = false;
-                        break;
-                    }
-                }
-
-                foreach ($bloqueios as $bl) {
-                    $blInicio = Carbon::parse($data . ' ' . $bl->hora_inicio->format('H:i'));
-                    $blFim = Carbon::parse($data . ' ' . $bl->hora_fim->format('H:i'));
-                    if ($inicio < $blFim && $fimSlot > $blInicio) {
-                        $disponivel = false;
-                        break;
-                    }
-                }
-
-                if ($disponivel) {
-                    $horarios[] = $inicio->format('H:i');
-                }
-
-                $inicio->addMinutes($intervalo);
-            }
-        }
-
-        return response()->json($horarios);
+        return response()->json($disponibilidade->horarios((int) $request->barbeiro_id, $request->data));
     }
 
-    public function diasDisponiveis(Request $request)
+    public function diasDisponiveis(Request $request, DisponibilidadeService $disponibilidade)
     {
         $request->validate([
             'barbeiro_id' => 'required|exists:barbeiros,id',
         ]);
 
-        $barbeiroId = $request->barbeiro_id;
-        $diasFuncionamento = Configuracao::get('dias_funcionamento', '1,2,3,4,5,6');
-        $diasArray = array_map('intval', explode(',', $diasFuncionamento));
-
-        $dias = [];
-        $hoje = Carbon::today();
-        Carbon::setLocale('pt_BR');
-
-        for ($i = 0; $i < 30; $i++) {
-            $data = $hoje->copy()->addDays($i);
-            $diaSemana = $data->dayOfWeek;
-
-            if (!in_array($diaSemana, $diasArray)) {
-                continue;
-            }
-
-            $temVaga = $this->temHorariosDisponiveis($barbeiroId, $data->format('Y-m-d'));
-
-            if ($temVaga) {
-                $dias[] = [
-                    'data' => $data->format('Y-m-d'),
-                    'label' => $data->translatedFormat('l, j \d\e F'),
-                ];
-            }
-        }
-
-        return response()->json($dias);
+        return response()->json($disponibilidade->diasDisponiveis((int) $request->barbeiro_id));
     }
 
-    public function agendar(Request $request)
+    public function agendar(Request $request, AgendamentoBotService $botService)
     {
         $request->validate([
             'barbeiro_id' => 'required|exists:barbeiros,id',
@@ -171,46 +69,10 @@ class WebhookController extends Controller
             'cliente_telefone' => 'required|string|max:20',
         ]);
 
-        $servico = Servico::findOrFail($request->servico_id);
-        $horaInicio = Carbon::parse($request->data . ' ' . $request->hora);
-        $horaFim = $horaInicio->copy()->addMinutes($servico->duracao_minutos);
-
-        $cliente = Cliente::firstOrCreate(
-            ['telefone' => $request->cliente_telefone],
-            ['nome' => $request->cliente_nome]
-        );
-
-        if ($cliente->nome === 'Cliente WhatsApp' || $cliente->nome !== $request->cliente_nome) {
-            $cliente->update(['nome' => $request->cliente_nome]);
-        }
-
-        if ($request->has('whatsapp_id')) {
-            $cliente->update(['whatsapp_id' => $request->whatsapp_id]);
-        }
-
-        $agendamento = Agendamento::create([
-            'barbeiro_id' => $request->barbeiro_id,
-            'cliente_id' => $cliente->id,
-            'data' => $request->data,
-            'hora_inicio' => $horaInicio->format('H:i'),
-            'hora_fim' => $horaFim->format('H:i'),
-            'status' => 'pendente',
-            'total' => $servico->preco,
-            'origem' => 'bot',
-        ]);
-
-        $agendamento->servicos()->attach($servico->id, [
-            'preco_praticado' => $servico->preco,
-        ]);
-
-        try {
-            $adminUsers = \App\Models\User::all();
-            Notification::send($adminUsers, new NovoAgendamentoBot($agendamento));
-            if ($agendamento->barbeiro) {
-                $agendamento->barbeiro->notify(new NovoAgendamentoBot($agendamento));
-            }
-        } catch (\Exception $e) {
-        }
+        $agendamento = $botService->criar($request->only([
+            'barbeiro_id', 'servico_id', 'data', 'hora',
+            'cliente_nome', 'cliente_telefone', 'whatsapp_id',
+        ]));
 
         return response()->json([
             'success' => true,
@@ -219,8 +81,8 @@ class WebhookController extends Controller
             'data' => $request->data,
             'hora' => $request->hora,
             'barbeiro' => $agendamento->barbeiro->nome,
-            'servico' => $servico->nome,
-            'preco' => $servico->preco,
+            'servico' => $agendamento->servicos->first()->nome,
+            'preco' => $agendamento->servicos->first()->pivot->preco_praticado,
         ]);
     }
 
@@ -342,50 +204,4 @@ class WebhookController extends Controller
         return response()->json(['exists' => false]);
     }
 
-    private function temHorariosDisponiveis(int $barbeiroId, string $data): bool
-    {
-        $agendamentos = Agendamento::where('barbeiro_id', $barbeiroId)
-            ->whereDate('data', $data)
-            ->whereNotIn('status', ['cancelado', 'ausente'])
-            ->count();
-
-        $bloqueios = BloqueioAgenda::where('barbeiro_id', $barbeiroId)
-            ->whereDate('data', $data)
-            ->count();
-
-        $diaSemana = Carbon::parse($data)->dayOfWeek;
-        $barbeiro = Barbeiro::with('horarios')->find($barbeiroId);
-        $horariosBarbeiro = $barbeiro?->horarios->where('ativo', true);
-        $periodos = $horariosBarbeiro?->where('dia_semana', $diaSemana);
-
-        $faixas = [];
-        if ($periodos && $periodos->isNotEmpty()) {
-            foreach ($periodos as $p) {
-                $faixas[] = ['inicio' => $p->hora_inicio, 'fim' => $p->hora_fim];
-            }
-        } elseif ($horariosBarbeiro && $horariosBarbeiro->isNotEmpty()) {
-            return false;
-        } else {
-            $faixas[] = [
-                'inicio' => Configuracao::get('horario_abertura', '08:00'),
-                'fim' => Configuracao::get('horario_fechamento', '18:00'),
-            ];
-        }
-
-        $intervalo = (int) Configuracao::get('intervalo_minutos', '30');
-
-        $totalSlots = 0;
-        foreach ($faixas as $faixa) {
-            $inicio = Carbon::parse($data . ' ' . $faixa['inicio']);
-            $fim = Carbon::parse($data . ' ' . $faixa['fim']);
-            while ($inicio < $fim) {
-                $totalSlots++;
-                $inicio->addMinutes($intervalo);
-            }
-        }
-
-        $slotsOcupados = $agendamentos + $bloqueios;
-
-        return $slotsOcupados < $totalSlots;
-    }
 }
