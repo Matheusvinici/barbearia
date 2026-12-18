@@ -10,6 +10,7 @@ use App\Models\Cliente;
 use App\Models\Agendamento;
 use App\Models\BloqueioAgenda;
 use App\Models\Configuracao;
+use App\Livewire\Admin\BuscarCliente;
 use App\Notifications\NovoAgendamentoBot;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -175,10 +176,26 @@ class WebhookController extends Controller
         $horaInicio = Carbon::parse($request->data . ' ' . $request->hora);
         $horaFim = $horaInicio->copy()->addMinutes($servico->duracao_minutos);
 
-        $cliente = Cliente::firstOrCreate(
-            ['telefone' => $request->cliente_telefone],
-            ['nome' => $request->cliente_nome]
-        );
+        // Unidade do serviço/barbeiro: cliente online precisa nascer nela,
+        // senão fica com barbearia_id NULL e some da lista de clientes.
+        $barbeariaId = $servico->barbearia_id
+            ?? Barbeiro::find($request->barbeiro_id)?->barbearia_id;
+
+        $variants = BuscarCliente::phoneVariants($request->cliente_telefone);
+        $cliente = Cliente::whereIn('telefone', $variants)
+                ->when($barbeariaId, fn ($q) => $q->where('barbearia_id', $barbeariaId))
+                ->first()
+            ?? Cliente::whereIn('telefone', $variants)->first()
+            ?? Cliente::create([
+                'nome' => $request->cliente_nome,
+                'telefone' => BuscarCliente::phoneKey($request->cliente_telefone) ?: $request->cliente_telefone,
+                'whatsapp_id' => $request->input('whatsapp_id'),
+                'barbearia_id' => $barbeariaId,
+            ]);
+
+        if (!$cliente->barbearia_id && $barbeariaId) {
+            $cliente->update(['barbearia_id' => $barbeariaId]);
+        }
 
         if ($cliente->nome === 'Cliente WhatsApp' || $cliente->nome !== $request->cliente_nome) {
             $cliente->update(['nome' => $request->cliente_nome]);
@@ -189,6 +206,7 @@ class WebhookController extends Controller
         }
 
         $agendamento = Agendamento::create([
+            'barbearia_id' => $barbeariaId,
             'barbeiro_id' => $request->barbeiro_id,
             'cliente_id' => $cliente->id,
             'data' => $request->data,

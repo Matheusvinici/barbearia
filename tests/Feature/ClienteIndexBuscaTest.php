@@ -47,6 +47,16 @@ class ClienteIndexBuscaTest extends TestCase
             ]);
         }
 
+        // Legado online (site/bot antigo) com barbearia_id NULL: aparece na lista
+        do {
+            $telLegado = '879' . str_pad((string) random_int(0, 99999999), 8, '0', STR_PAD_LEFT);
+        } while (Cliente::where('telefone', $telLegado)->exists());
+        $legado = Cliente::create([
+            'nome' => 'ZzLegado' . $letters . ' Online',
+            'telefone' => $telLegado,
+            'barbearia_id' => null,
+        ]);
+
         $url = route('tenant.admin.clientes.index', $barbearia->slug);
 
         $response = $this->get($url);
@@ -54,6 +64,7 @@ class ClienteIndexBuscaTest extends TestCase
         foreach ($nomes as $nome) {
             $response->assertSee($nome);
         }
+        $response->assertSee($legado->nome);
         $response->assertDontSee('pagination-c');
 
         $response = $this->get($url . '?busca=' . $nomes[6]);
@@ -61,5 +72,13 @@ class ClienteIndexBuscaTest extends TestCase
         $response->assertSee($nomes[6]);
         $response->assertDontSee($nomes[7]);
         $response->assertSee('name="busca"', false);
+
+        // Busca pelo legado encontra, e a ficha dele abre no tenant
+        $response = $this->get($url . '?busca=' . $legado->nome);
+        $response->assertSuccessful();
+        $response->assertSee($legado->nome);
+
+        $this->get(route('tenant.admin.clientes.show', [$barbearia->slug, 'cliente' => $legado->id]))
+            ->assertSuccessful();
     }
 }

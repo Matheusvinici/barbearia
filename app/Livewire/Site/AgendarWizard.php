@@ -207,6 +207,9 @@ class AgendarWizard extends Component
             'nome' => trim($this->nome),
             'telefone' => $telefone,
             'whatsapp_id' => $telefone,
+            // Sem isto o cliente online nascia com barbearia_id NULL e
+            // não aparecia na lista de clientes da unidade.
+            'barbearia_id' => $this->barbearia_id,
         ]);
         session(['cliente_id' => $this->cliente->id, 'cliente_nome' => $this->cliente->nome, 'telefone' => $telefone]);
         $this->step = 2;

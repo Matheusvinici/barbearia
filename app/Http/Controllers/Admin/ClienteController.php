@@ -13,12 +13,33 @@ class ClienteController extends Controller
 {
     use TenantScoped;
 
+    /**
+     * Lista/busca do tenant inclui os cadastros legados com barbearia_id NULL
+     * (criados pelo site/bot antigos sem unidade): sem isto eles apareciam
+     * no agendamento, mas nunca na lista de clientes. Mesmo critério da
+     * busca de cliente do agendamento (BuscarCliente::getClientes).
+     */
+    private function applyClienteTenantScope($query)
+    {
+        if (!$this->isTenantContext()) {
+            return $query;
+        }
+
+        $ids = array_values(array_filter($this->tenantIds()));
+        return $query->where(function ($q) use ($ids) {
+            $q->whereNull('barbearia_id');
+            if (!empty($ids)) {
+                $q->orWhereIn('barbearia_id', $ids);
+            }
+        });
+    }
+
     public function index(Request $request)
     {
         $busca = trim((string) $request->query('busca', ''));
 
         $query = Cliente::with(['agendamentos', 'planos'])->withCount('agendamentos');
-        $query = $this->applyTenantScope($query);
+        $query = $this->applyClienteTenantScope($query);
 
         if ($busca !== '') {
             $term = addcslashes($busca, '%_\\');
@@ -76,7 +97,11 @@ class ClienteController extends Controller
         $cliente = $cliente instanceof Cliente ? $cliente : Cliente::findOrFail($cliente);
 
         // Isolamento estrito: em contexto tenant, bloqueia acesso a clientes de outras barbearias.
-        if ($this->isTenantContext() && !in_array($cliente->barbearia_id, $this->tenantIds(), true)) {
+        // Legado com barbearia_id NULL aparece na lista do tenant (ver applyClienteTenantScope),
+        // então também abre/edita por aqui.
+        if ($this->isTenantContext()
+            && $cliente->barbearia_id !== null
+            && !in_array($cliente->barbearia_id, $this->tenantIds(), true)) {
             abort(404);
         }
 
@@ -146,7 +171,7 @@ class ClienteController extends Controller
             $q->where('nome', 'LIKE', "%{$term}%")
                 ->orWhere('telefone', 'LIKE', "%{$term}%");
         });
-        $query = $this->applyTenantScope($query);
+        $query = $this->applyClienteTenantScope($query);
         $clientes = $query->limit(10)->get(['id', 'nome', 'telefone']);
         return response()->json($clientes);
     }

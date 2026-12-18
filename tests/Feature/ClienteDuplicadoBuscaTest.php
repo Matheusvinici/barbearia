@@ -7,7 +7,9 @@ use App\Models\Agendamento;
 use App\Models\Barbearia;
 use App\Models\Barbeiro;
 use App\Models\Cliente;
+use App\Models\Servico;
 use App\Models\User;
+use App\Services\AgendamentoBotService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -170,6 +172,55 @@ class ClienteDuplicadoBuscaTest extends TestCase
         Cliente::create(['nome' => $nomeUnico, 'telefone' => $this->uniquePhone(), 'barbearia_id' => null]);
         $resultados = $this->buscarComponente($barbearia, $nomeUnico)->getClientes();
         $this->assertCount(2, $resultados, 'Primeiro nome igual não deve agrupar');
+    }
+
+    public function test_bot_cria_cliente_online_ja_na_barbearia(): void
+    {
+        [$user, $barbearia] = $this->setupTenant();
+        $this->actingAs($user);
+
+        $servico = Servico::create([
+            'barbearia_id' => $barbearia->id,
+            'nome' => 'Corte Bot Teste',
+            'preco' => 50,
+            'duracao_minutos' => 30,
+            'ativo' => true,
+        ]);
+        $barbeiro = Barbeiro::create([
+            'barbearia_id' => $barbearia->id,
+            'nome' => 'Barbeiro Bot',
+            'email' => 'bot' . uniqid() . '@test.com',
+            'password' => bcrypt('123456'),
+        ]);
+
+        $tel = $this->uniquePhone();
+        $service = new AgendamentoBotService;
+        $agendamento = $service->criar([
+            'servico_id' => $servico->id,
+            'barbeiro_id' => $barbeiro->id,
+            'data' => now()->format('Y-m-d'),
+            'hora' => '10:00',
+            'cliente_telefone' => '55' . $tel,
+            'cliente_nome' => 'ZzOnline Bot',
+            'whatsapp_id' => '55' . $tel,
+        ]);
+
+        $this->assertSame($barbearia->id, $agendamento->barbearia_id);
+        $cliente = Cliente::find($agendamento->cliente_id);
+        $this->assertNotNull($cliente);
+        $this->assertSame($barbearia->id, $cliente->barbearia_id, 'Cliente do bot deve nascer na unidade');
+        $this->assertSame($tel, $cliente->telefone);
+
+        // Mesma pessoa reservando de novo, desta vez sem o DDI 55: reaproveita
+        $outro = $service->criar([
+            'servico_id' => $servico->id,
+            'barbeiro_id' => $barbeiro->id,
+            'data' => now()->format('Y-m-d'),
+            'hora' => '11:00',
+            'cliente_telefone' => $tel,
+            'cliente_nome' => 'ZzOnline Bot',
+        ]);
+        $this->assertSame($cliente->id, $outro->cliente_id);
     }
 
     public function test_cadastrar_pelo_buscar_reaproveita_existente_com_outra_variacao_55(): void
