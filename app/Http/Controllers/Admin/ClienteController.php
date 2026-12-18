@@ -13,12 +13,29 @@ class ClienteController extends Controller
 {
     use TenantScoped;
 
-    public function index()
+    public function index(Request $request)
     {
+        $busca = trim((string) $request->query('busca', ''));
+
         $query = Cliente::with(['agendamentos', 'planos'])->withCount('agendamentos');
         $query = $this->applyTenantScope($query);
-        $clientes = $query->orderBy('nome')->paginate(15);
-        return view('admin.clientes.index', compact('clientes'));
+
+        if ($busca !== '') {
+            $term = addcslashes($busca, '%_\\');
+            $digits = preg_replace('/\D+/', '', $busca);
+            $query->where(function ($q) use ($term, $digits, $busca) {
+                $q->where('nome', 'LIKE', "%{$term}%")
+                    ->orWhere('email', 'LIKE', "%{$term}%")
+                    ->orWhere('telefone', 'LIKE', "%{$term}%");
+                // Telefone formatado na busca (ex.: "(11) 98765-4321") vs. gravado só com dígitos.
+                if ($digits !== '' && $digits !== $busca) {
+                    $q->orWhere('telefone', 'LIKE', "%{$digits}%");
+                }
+            });
+        }
+
+        $clientes = $query->orderBy('nome')->get();
+        return view('admin.clientes.index', compact('clientes', 'busca'));
     }
 
     public function create()

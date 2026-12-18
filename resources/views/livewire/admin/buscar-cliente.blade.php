@@ -26,7 +26,7 @@
         @if(strlen($search) >= 2)
             <div class="list-group mt-1" style="max-height:200px;overflow-y:auto">
                 @forelse($resultados as $c)
-                    <button type="button" class="list-group-item list-group-item-action py-2"
+                    <button type="button" class="list-group-item list-group-item-action py-2" wire:key="cliente-{{ $c->id }}"
                             wire:click="select({{ $c->id }})">
                         <strong>{{ $c->nome }}</strong>
                         <small class="text-muted ms-2">{{ $c->telefone }}</small>

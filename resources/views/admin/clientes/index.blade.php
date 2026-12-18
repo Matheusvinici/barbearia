@@ -7,6 +7,9 @@ $tenantSlug = request()->route('barbearia')?->slug;
 $createUrl = $tenantSlug
     ? route('tenant.admin.clientes.create', $tenantSlug)
     : route('admin.clientes.create');
+$indexUrl = $tenantSlug
+    ? route('tenant.admin.clientes.index', $tenantSlug)
+    : route('admin.clientes.index');
 @endphp
 
 @push('styles')
@@ -42,6 +45,51 @@ $createUrl = $tenantSlug
 .action-btn.danger:hover {
     background: var(--danger-bg);
 }
+.clientes-search-form {
+    margin-left: auto;
+    flex: 1 1 340px;
+    max-width: 560px;
+}
+.clientes-search-box {
+    width: 100%;
+}
+.clientes-search-box input {
+    height: 48px;
+    padding-right: 52px;
+    font-size: 15px;
+}
+.search-clear {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    color: var(--text-faint);
+    text-decoration: none;
+    font-size: 18px;
+    line-height: 1;
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+}
+.search-clear:hover {
+    color: var(--danger);
+    border-color: var(--danger);
+}
+@media (max-width: 576px) {
+    .clientes-search-form {
+        width: 100%;
+        max-width: none;
+        margin-left: 0;
+    }
+    .clientes-search-box {
+        width: 100%;
+    }
+}
 </style>
 @endpush
 
@@ -53,17 +101,12 @@ $createUrl = $tenantSlug
 
 @section('subtitle')
 <span class="live-dot"></span>
-<span>{{ $clientes->total() }} cadastrados</span>
+<span>{{ $clientes->count() }} cadastrados</span>
 <span class="pipe">·</span>
 <span>{{ $clientes->where('created_at', '>=', now()->startOfMonth())->count() ?? 0 }} novos este mês</span>
 @endsection
 
 @section('topbar-actions')
-<div class="search-box">
-    <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="11.5" cy="11.5" r="8.5"/><path d="M21 21l-4.35-4.35"/></svg>
-    <input type="text" placeholder="Buscar cliente…" id="searchInput">
-    <span class="kbd">⌘K</span>
-</div>
 <a href="{{ $createUrl }}" class="btn-primary-c">
     <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7.5c0 2.07-1.68 3.75-3.75 3.75S6.5 9.57 6.5 7.5 8.18 3.75 10.25 3.75 14 5.43 14 7.5z"/><path d="M2.5 20c0-3.5 3-5.5 6-5.5M19 8v6M22 11h-6"/></svg>
     Novo Cliente
@@ -73,18 +116,22 @@ $createUrl = $tenantSlug
 @section('content')
 @php
     $avatarClasses = ['av-amber', 'av-blue', 'av-green', 'av-red', 'av-purple', 'av-pink', 'av-teal', 'av-indigo'];
-    $total = $clientes->total();
+    $total = $clientes->count();
     $ativos = $clientes->filter(fn($c) => $c->agendamentos_count > 0)->count();
     $comPlanos = $clientes->filter(fn($c) => $c->planos->where('ativo', true)->count() > 0)->count();
     $novosMes = $clientes->filter(fn($c) => $c->created_at->isCurrentMonth())->count();
-    function initials($name) {
-        $parts = explode(' ', trim($name));
-        return count($parts) >= 2 ? mb_substr($parts[0], 0, 1, 'UTF-8') . mb_substr($parts[1], 0, 1, 'UTF-8') : mb_substr($name, 0, 2, 'UTF-8');
+    if (!function_exists('initials')) {
+        function initials($name) {
+            $parts = explode(' ', trim($name));
+            return count($parts) >= 2 ? mb_substr($parts[0], 0, 1, 'UTF-8') . mb_substr($parts[1], 0, 1, 'UTF-8') : mb_substr($name, 0, 2, 'UTF-8');
+        }
     }
-    function statusInfo($cliente) {
-        if ($cliente->agendamentos_count > 0) return ['Ativo', 'green'];
-        if ($cliente->created_at->diffInDays(now()) <= 30) return ['Novo', 'blue'];
-        return ['Inativo', 'gray'];
+    if (!function_exists('statusInfo')) {
+        function statusInfo($cliente) {
+            if ($cliente->agendamentos_count > 0) return ['Ativo', 'green'];
+            if ($cliente->created_at->diffInDays(now()) <= 30) return ['Novo', 'blue'];
+            return ['Inativo', 'gray'];
+        }
     }
 @endphp
 
@@ -141,9 +188,26 @@ $createUrl = $tenantSlug
                     </div>
                     <div>
                         <h2 class="panel-title">Todos os clientes</h2>
-                        <div class="panel-subtitle">{{ $total }} registros</div>
+                        <div class="panel-subtitle">
+                            @if($busca)
+                                {{ $total }} {{ $total === 1 ? 'resultado' : 'resultados' }} para &ldquo;{{ $busca }}&rdquo;
+                            @else
+                                {{ $total }} registros
+                            @endif
+                        </div>
                     </div>
                 </div>
+                <form method="GET" action="{{ $indexUrl }}" id="clientesSearchForm" class="clientes-search-form" role="search">
+                    <div class="search-box clientes-search-box">
+                        <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="11.5" cy="11.5" r="8.5"/><path d="M21 21l-4.35-4.35"/></svg>
+                        <input type="text" name="busca" placeholder="Buscar cliente…" id="searchInput" value="{{ $busca }}" autocomplete="off" aria-label="Buscar cliente por nome, telefone ou e-mail">
+                        @if($busca)
+                            <a href="{{ $indexUrl }}" class="search-clear" title="Limpar busca" aria-label="Limpar busca">&times;</a>
+                        @else
+                            <span class="kbd">⌘K</span>
+                        @endif
+                    </div>
+                </form>
             </div>
 
             @if($clientes->count())
@@ -233,16 +297,6 @@ $createUrl = $tenantSlug
                 </table>
             </div>
 
-            @if($clientes->hasPages())
-            <div class="panel-footer">
-                <div class="pagination-info">
-                    Mostrando <strong>{{ $clientes->firstItem() }} – {{ $clientes->lastItem() }}</strong> de <strong>{{ $clientes->total() }}</strong> clientes
-                </div>
-                <div class="pagination-c">
-                    {{ $clientes->links() }}
-                </div>
-            </div>
-            @endif
             @else
             <div class="panel-body">
                 <div class="empty-state">
@@ -250,11 +304,18 @@ $createUrl = $tenantSlug
                         <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.5-5 6-5s6 2 6 5M16 8.5a3 3 0 0 1 0 6M21 19c0-2.5-1.5-4.5-3.5-5"/></svg>
                     </div>
                     <h4>Nenhum cliente encontrado</h4>
+                    @if($busca)
+                    <p>Nenhum resultado para &ldquo;{{ $busca }}&rdquo;. Confira nome, telefone ou e-mail.</p>
+                    <a href="{{ $indexUrl }}" class="btn-primary-c">
+                        Limpar busca
+                    </a>
+                    @else
                     <p>Comece cadastrando seu primeiro cliente.</p>
                     <a href="{{ $createUrl }}" class="btn-primary-c">
                         <svg class="icon icon-sm" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12M12 6v12"/></svg>
                         Novo Cliente
                     </a>
+                    @endif
                 </div>
             </div>
             @endif
@@ -265,6 +326,33 @@ $createUrl = $tenantSlug
 
 @push('scripts')
 <script>
+(function() {
+    const input = document.getElementById('searchInput');
+    const form = document.getElementById('clientesSearchForm');
+    if (!input || !form) return;
+
+    const initialValue = input.value;
+    if (initialValue) {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+    }
+
+    let timer = null;
+    input.addEventListener('input', function() {
+        clearTimeout(timer);
+        if (input.value === initialValue) return;
+        timer = setTimeout(() => form.submit(), 500);
+    });
+
+    document.addEventListener('keydown', function(e) {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            input.focus();
+            input.select();
+        }
+    });
+})();
+
 function confirmarExclusao(url) {
     Swal.fire({
         title: 'Confirmar exclusão?',
