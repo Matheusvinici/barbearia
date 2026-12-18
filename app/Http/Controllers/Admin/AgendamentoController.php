@@ -15,6 +15,7 @@ use App\Models\Caixa;
 use App\Models\CaixaMovimentacao;
 use App\Models\ClientePlano;
 use App\Models\ClientePlanoUso;
+use App\Livewire\Admin\BuscarCliente;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -254,15 +255,18 @@ class AgendamentoController extends Controller
 
             // Se telefone foi informado, tenta reaproveitar cliente existente pelo telefone
             // 1) mesma unidade, 2) qualquer unidade (legado com barbearia_id null)
+            // Variantes com/sem DDI 55: "5587..." x "87..." é o mesmo número
+            // e não deve gerar um segundo cadastro.
             if ($telManual !== '' && strlen($telManual) >= 10) {
+                $telVariants = BuscarCliente::phoneVariants($telManual);
                 $clienteExistente = null;
                 if ($barbeariaResolvida) {
-                    $clienteExistente = Cliente::where('telefone', $telManual)
+                    $clienteExistente = Cliente::whereIn('telefone', $telVariants)
                         ->where('barbearia_id', $barbeariaResolvida)
                         ->first();
                 }
                 if (!$clienteExistente) {
-                    $clienteExistente = Cliente::where('telefone', $telManual)->first();
+                    $clienteExistente = Cliente::whereIn('telefone', $telVariants)->first();
                 }
                 if ($clienteExistente) {
                     $clienteId = $clienteExistente->id;
@@ -274,14 +278,15 @@ class AgendamentoController extends Controller
                     try {
                         $cliente = Cliente::create([
                             'nome' => $nomeManual,
-                            'telefone' => $telManual,
+                            // Grava sem DDI 55 para não gerar duplicado do mesmo número
+                            'telefone' => BuscarCliente::phoneKey($telManual) ?: $telManual,
                             'data_nascimento' => $dataNasc,
                             'barbearia_id' => $barbeariaResolvida,
                         ]);
                         $clienteId = $cliente->id;
                     } catch (\Illuminate\Database\QueryException $e) {
                         // Corrida ou resíduo de unique: reaproveita o existente
-                        $clienteExistente = Cliente::where('telefone', $telManual)->first();
+                        $clienteExistente = Cliente::whereIn('telefone', $telVariants)->first();
                         if ($clienteExistente) {
                             $clienteId = $clienteExistente->id;
                         } else {
